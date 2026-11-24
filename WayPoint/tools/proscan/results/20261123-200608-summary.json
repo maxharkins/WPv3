@@ -1,0 +1,92 @@
+{
+  "source": "20261123-200608.jsonl",
+  "baud": 9600,
+  "harness": "PowerShell/.NET with synchronous JSONL logging; not production C++/TCP",
+  "move_count": 28,
+  "anchor_um": [
+    8597,
+    -2412
+  ],
+  "position_query": {
+    "n": 479,
+    "min_ms": 17.77,
+    "median_ms": 18.77,
+    "p95_ms": 20.35,
+    "max_ms": 24.77
+  },
+  "status_query": {
+    "n": 479,
+    "min_ms": 7.33,
+    "median_ms": 8.82,
+    "p95_ms": 10.41,
+    "max_ms": 12.55
+  },
+  "idle_position_intervals": {
+    "n": 49,
+    "min_ms": 30.5,
+    "median_ms": 35.12,
+    "p95_ms": 54.89,
+    "max_ms": 67.37
+  },
+  "move_ack": {
+    "n": 28,
+    "min_ms": 24.93,
+    "median_ms": 26.85,
+    "p95_ms": 28.55,
+    "max_ms": 29.95
+  },
+  "first_position_change": {
+    "n": 27,
+    "min_ms": 51.52,
+    "median_ms": 83.83,
+    "p95_ms": 95.83,
+    "max_ms": 100.8
+  },
+  "one_mm_completion": {
+    "n": 24,
+    "min_ms": 467.64,
+    "median_ms": 616.34,
+    "p95_ms": 690.63,
+    "max_ms": 754.32
+  },
+  "stop": {
+    "type": "move",
+    "target_offset_um": [
+      1000,
+      0
+    ],
+    "start_xy_um": [
+      8597,
+      -2412
+    ],
+    "end_xy_um": [
+      8634,
+      -2412
+    ],
+    "ack_ms": 24.926900000002206,
+    "first_changed_position_ms": 89.21120000000155,
+    "first_busy_ms": 101.29070000000138,
+    "first_idle_at_target_ms": 205.416500000003,
+    "confirmed_ms": 256.1935000000012,
+    "interrupted": true,
+    "stop_ack_ms": 9.6846000000005,
+    "stop_to_first_idle_ms": 148.77170000000115,
+    "t_ms": 22516.9832
+  },
+  "final": {
+    "type": "finished",
+    "position_um": [
+      8597,
+      -2412
+    ],
+    "status": 0,
+    "t_ms": 23177.6625
+  },
+  "fault_count": 0,
+  "observed_bounds_um": {
+    "x_min": 7595.0,
+    "x_max": 9597.0,
+    "y_min": -3413.0,
+    "y_max": -1412.0
+  }
+}

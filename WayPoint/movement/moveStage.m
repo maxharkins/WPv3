@@ -1,46 +1,14 @@
-function resolvedDest = moveStage(hWP, globalDest, relativeDest)
-    % globalDest is [x y z].
-    resolvedDest = globalDest;
-
-    if ~isnumeric(globalDest) || numel(globalDest) < 3
-        error('moveStage:InvalidDestination', 'globalDest must be a numeric [x y z] vector.');
+function moveId = moveStage(hWP, globalDest, varargin)
+% Submit XY asynchronously. Returns a request ID, never an assumed position.
+% Z remains under its separate ScanImage path. No Arduino scaling/inversion.
+    validateattributes(globalDest,{'numeric'},{'vector','real','finite'});
+    if numel(globalDest) < 2
+        error('WPStage:Destination','Destination must contain X and Y in micrometres.');
     end
-    if ~isnumeric(relativeDest) || numel(relativeDest) < 3
-        error('moveStage:InvalidDelta', 'relativeDest must be a numeric [dx dy dz] vector.');
+    client = wpGetStageClient(hWP);
+    forScan = ~isempty(varargin) && isequal(varargin{1},true);
+    if isequal(getappdata(hWP.UIFigure,'WPStageScanActive'),true) && ~forScan
+        error('WPStage:ScanActive','Manual XY moves are disabled during a WP scan. Stop the scan first.');
     end
-
-    numSteps = round(relativeDest(1:2)/2.5);
-    
-    X = numSteps(1);
-    Y = numSteps(2);
-
-    message = sprintf('x%.1f, y%.1f\n', -X,Y);
-
-    doXY = any(numSteps ~= 0);
-    if doXY
-        if isprop(hWP, 'serialPort') && isfield(hWP.serialPort, 'COM') && ~isempty(hWP.serialPort.COM)
-            writeline(hWP.serialPort.COM, message);
-        else
-            warning('moveStage:NoSerialPort', 'Stage XY move requested but serial port COM handle is unavailable.');
-        end
-    end
-    return % skip z...
-    doZ = abs(relativeDest(3)) > 1e-9;
-    if doZ
-        out = moveZaxis_fast(hWP, globalDest(3), ...
-            'Type', 'absolute', ...
-            'Frame', 'sample', ...
-            'QueryBefore', false, ...
-            'QueryAfter', true, ...
-            'Blocking', true, ...
-            'PollInterval', 0.005, ...
-            'Timeout', 5);
-
-        if isfield(out, 'zAfter') && isfinite(out.zAfter)
-            resolvedDest(3) = out.zAfter;
-        else
-            resolvedDest(3) = out.zTarget;
-        end
-    end
-
+    moveId = client.moveAbsolute(globalDest(1:2),hWP.Settings.StageSettle_ms);
 end

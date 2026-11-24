@@ -2,6 +2,7 @@ classdef Stage
     properties
         Size
         Position
+        DisplayedPosition = [NaN NaN NaN]
     end
     
     properties
@@ -35,12 +36,24 @@ classdef Stage
             yCorners = obj.Position(2) + [halfSize(2), halfSize(2), -halfSize(2), -halfSize(2), halfSize(2)];
             zCorners = obj.Position(3) + zeros(1, 5);
 
-            obj.Plot = plot3(app.Axes_XYZ, xCorners, yCorners, zCorners, obj.PlotStyle{:});
-            
-            stageLocation_str = sprintf('(%.2f, %.2f, %.2f)', obj.Position(1), obj.Position(2), obj.Position(3));
-            app.Stage_Position_Edit_Field.Value = stageLocation_str;
+            if isempty(obj.Plot) || ~isgraphics(obj.Plot)
+                % Low-level line avoids plot3/newplot reinitializing axes or
+                % their interaction toolbar during a telemetry update.
+                obj.Plot = line(app.Axes_XYZ,'XData',xCorners,'YData',yCorners, ...
+                    'ZData',zCorners,obj.PlotStyle{:});
+            else
+                camera = {app.Axes_XYZ.CameraPosition,app.Axes_XYZ.CameraTarget, ...
+                    app.Axes_XYZ.CameraUpVector,app.Axes_XYZ.CameraViewAngle};
+                limits = {app.Axes_XYZ.XLim,app.Axes_XYZ.YLim,app.Axes_XYZ.ZLim};
+                set(obj.Plot,'XData',xCorners,'YData',yCorners,'ZData',zCorners);
+                set(app.Axes_XYZ,'XLim',limits{1},'YLim',limits{2},'ZLim',limits{3}, ...
+                    'CameraPosition',camera{1},'CameraTarget',camera{2}, ...
+                    'CameraUpVector',camera{3},'CameraViewAngle',camera{4});
+            end
+            obj.DisplayedPosition = obj.Position;
+            if all(isfinite(obj.Position(1:2))), obj.Plot.Visible = 'on';
+            else, obj.Plot.Visible = 'off'; end
         end
 
     end
 end
-    

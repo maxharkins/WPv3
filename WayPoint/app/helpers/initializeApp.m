@@ -32,7 +32,7 @@ function initializeApp(hWP)
 
     init3Dplot(hWP);
     
-    hWP.hStage = Stage(hWP, [0 0 0]);
+    hWP.hStage = Stage(hWP, [NaN NaN 0]);
     
     hWP.hSI = evalin('base', 'hSI');
     hWP.hSICtl = evalin('base', 'hSICtl');
@@ -45,16 +45,8 @@ function initializeApp(hWP)
         % Leave default stage Z at 0 if ScanImage motor query is unavailable.
     end
 
-    hWP.serialPort.address = 'COM5';
-    hWP.serialPort.baudRate = 9600;
-    
-    try
-        hWP.serialPort.COM = serialport(hWP.serialPort.address, hWP.serialPort.baudRate);
-    catch
-        warning('SerialPort connection failed.')
-    end
-
-
+    % COM5 belongs exclusively to the standalone service. WP never opens it.
+    hWP.serialPort = struct(); % Retain the existing App Designer property.
     hWP.hStacks = Stacks.empty;
     
     hWP.hStacks = Stacks;
@@ -85,4 +77,5 @@ function initializeApp(hWP)
    
     refreshPlot(hWP);
     axis(hWP.Axes_XYZ, 'equal');
+    wpInitializeStageClient(hWP);
 end

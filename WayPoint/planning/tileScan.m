@@ -42,7 +42,7 @@ function tileScan(hWP, varargin)
             tileIdx = tileIdx+1;
         end
     end
-    tileCoords = floor(tileCoords/2.5)*2.5;
+    % Controller resolution is discovered by the service, not assumed here.
     stagePath = getOrderedTileCoords(tileCoords, ScanOrder, Snake);
     
     hWP.Sequence = ScanSequence(stagePath);
@@ -117,7 +117,3 @@ function orderedCoords = getOrderedTileCoords(tileCoords, ScanOrder, Snake)
         end
     end
 end
-
-
-
-

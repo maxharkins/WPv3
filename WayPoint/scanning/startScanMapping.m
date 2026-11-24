@@ -16,6 +16,11 @@ function startScanMapping(hWP)
     % ---- make sure isPaused and isCancelled are both false
     hWP.isCancelled = false;
     hWP.isPaused = false;
+    if isequal(getappdata(hWP.UIFigure,'WPStageScanActive'),true)
+        error('WPStage:ScanActive','A WP stage scan is already active.');
+    end
+    setappdata(hWP.UIFigure,'WPStageScanActive',true);
+    stageScanGuard = onCleanup(@()releaseStageScan(hWP)); %#ok<NASGU>
     setPauseButtonText(hWP, "Pause");
     syncZSliceSelectionFromUI(hWP);
 
@@ -119,14 +124,12 @@ function startScanMapping(hWP)
 
         % ---- move stage to tile
         try
-            goToStagePath(hWP, stagePath, tileIdx);
-            while hWP.hSI.hMotors.moveInProgress
-                pause(0.05);
-            end
+            stageMoveId = goToStagePath(hWP, stagePath, tileIdx, true);
+            wpWaitForStage(hWP, stageMoveId);
         catch ME
             warning('Stage move failed for Tile %d: %s', tileIdx, ME.message);
             runLog.events(end+1) = buildEvent('stage_move_failed', tileIdx, 0, ME.message); %#ok<AGROW>
-            continue;
+            rethrow(ME); % Faults abort this run; never advance on uncertain XY.
         end
 
         % ---- Z levels for this tile
@@ -312,6 +315,7 @@ function startScanMapping(hWP)
                     %     'EndHold_s', tailS, ...
                     %     'ParkWhenDone', false);
                     segXY = flipud(segXY);
+                    wpAssertStageAt(hWP,stagePath(tileIdx,1:2));
                     tic
                     playPreexistingPathSIStyle( ...
                          hX, hY, ...
@@ -332,6 +336,9 @@ function startScanMapping(hWP)
                     drawnow;
                 end
             catch ME
+                if startsWith(ME.identifier,'WPStage:')
+                    rethrow(ME);
+                end
                 fprintf('\n')
                 warning('Scan failed (Tile %d Z %d): %s', tileIdx, zIdx, ME.message);
                 status = "scan_failed";
@@ -376,6 +383,12 @@ function startScanMapping(hWP)
     end
 end
 
+
+function releaseStageScan(app)
+    if isvalid(app) && isgraphics(app.UIFigure)
+        setappdata(app.UIFigure,'WPStageScanActive',false);
+    end
+end
 
 % -------------------------------------------------------------------------
 function [zWorld, tf] = findFirstExecutableZTarget(hWP, scanPaths, stack, zStep_um, zTraversalMode, maskZOffset_um)

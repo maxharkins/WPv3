@@ -1,0 +1,205 @@
+# ProScan II XY service
+
+Standalone Windows C++17 process for Prior ProScan II serial control. WP connects
+through persistent localhost TCP. The process exclusively owns COM5; MATLAB
+does no serial I/O. Z remains on the existing ScanImage path.
+
+## Build and run
+
+From the WayPoint directory in PowerShell:
+
+```powershell
+./stage-service/build.ps1
+./stage-service/start.ps1             # Read-only monitor, COM5/9600
+```
+
+To enable motion, stop the read-only instance while idle and start:
+
+```powershell
+./stage-service/start.ps1 -Motion
+```
+
+The launcher returns the PID and starts a hidden process. It does not move the
+stage. The foreground executable supports Ctrl+C for controlled shutdown:
+
+```powershell
+./stage-service/build/proscan-service.exe --enable-motion --com COM5 --baud 9600
+```
+
+The build script uses an installed MSVC, MinGW, or Zig C++ compiler, or accepts
+`-Compiler C:/path/to/zig.exe`. CMake is also supported. The executable has no
+Python dependency. Build output and runtime logs are ignored by Git.
+
+Restart WP after updating these files. WP connects to `127.0.0.1:49305`, reconnects
+when the service returns, and reports unknown/stale XY while it is unavailable.
+It does not launch another copy or take ownership of the serial port. Existing
+WP sessions must be closed first to release their old direct serial handle.
+Right-click the stage position readout for **Stop XY stage**. This submits stop
+from the callback without waiting for the display timer.
+The same menu provides **Move XY to...** for absolute targets. The readout also
+accepts edited absolute XY targets on Enter, including `(x,y)`. It uses
+fixed-width general-format columns in a monospaced font and does not overwrite
+text while the user is editing.
+
+Manual arrow clicks retain only the newest pending jog, which expires after
+500 ms. Stop, disconnect, and faults discard pending jogs. Scan readiness stays
+strict; the display allows 1000 ms before marking telemetry stale. The MATLAB
+client uses ordered asynchronous .NET socket writes rather than MATLAB's
+tcpclient callback machinery.
+
+From MATLAB, once WP and the service are running:
+
+```matlab
+client = wpGetStageClient(hWP);
+client.Latest                         % Controller configuration and cached state
+id = client.moveRelative([100 0],100); % micrometres, 100 ms settling
+state = wpWaitForStage(hWP,id);        % only at an acquisition boundary
+wpStopStage(hWP);                     % does not wait for a display timer
+```
+
+Manual movement buttons submit relative XY requests. Nonzero Z button requests
+are rejected by this XY integration. Absolute requests return an ID rather than
+an assumed position. Line scans wait for that ID's confirmed completion and
+settling, then recheck XY at each finite waveform boundary. Faults abort the run.
+For tiled finite grabs, use `wpRunStageGrabs(hWP, stagePath)`; it starts one GRAB
+after each confirmed XY move. Legacy frame/volume callbacks cannot safely move
+between continuously acquired frames and now fail closed instead.
+
+## Controller discovery and bounds
+
+Discovery reads COMP, DATE (multiline), SERIAL, VERSION, STAGE (through END),
+RES,s, SS, ENCODER, and SERVO. No configuration setters, home, index, or zero
+commands are issued. Standard mode is required for motion; compatibility mode
+is reported but is not automatically changed. Unsupported or inconsistent
+units/configuration leave state unknown and motion unavailable.
+
+The verified controller is H30XYE, firmware 3.29, serial 67752, H101ALI stage,
+100 microsteps/micrometre, RES,s=1, SS=100, encoders enabled on X and Y. The
+driver checks `SS == microsteps_per_micrometre * resolution_um`. Coordinates
+are converted through the reported resolution. The Arduino 2.5 scaling and X
+inversion are removed. Service coordinates retain the controller's axes and
+origin; old WP geometry needs alignment to that coordinate system before use.
+
+By default software bounds are +/-10 mm on each axis around the first verified
+idle position. The anchor is retained across serial reconnections within that
+process. A service restart establishes a new anchor unless explicitly supplied:
+
+```powershell
+./stage-service/build/proscan-service.exe --enable-motion --anchor-x 8597 --anchor-y -2412 --radius-um 10000
+```
+
+Targets must remain 10 micrometres inside this box to allow small positioning
+overshoot. Observed hardware limit switches are separate from software bounds;
+the service does not claim to know absolute travel endpoints. An active limit
+prevents dispatch. No uncertain request is replayed on serial/TCP reconnection.
+
+## Scheduling, state, and failure behavior
+
+One event-loop thread owns serial I/O and hardware state. Windows overlapped
+reads/writes and nonblocking sockets avoid blocking on serial replies or slow
+TCP clients. A high-resolution waitable timer paces the loop without changing
+the system timer period. There is one normal serial transaction outstanding.
+Controlled stop (`I` followed by CR) bypasses polling and can be the second
+transaction while a query is pending. Queued, undispatched movement is cancelled.
+Abrupt stop (`K`) is deliberately not exposed.
+
+The default polling cycle is PS then $,S, with LMT at about 4 Hz. Cycles start
+no faster than every 200 ms (5 Hz); missed cycles do not queue. Command dispatch occurs
+after any current reply and before the next polling transaction. A second move
+is rejected as busy. Relative targets are resolved from fresh measured XY and
+dispatched as absolute G commands, avoiding a second coordinate frame.
+
+Completion requires the move acknowledgment, fresh post-ack position/status,
+two idle/at-target samples, and continuous settling within a 2 micrometre
+tolerance. Completion is never inferred from acknowledgment alone. Idle away
+from target for over a second faults the move. A move timeout is 30 seconds.
+Serial reply timeout is 400 ms (discovery allows 1500 ms). Timeout/malformed
+replies invalidate the connection and the active move becomes unknown. A best
+effort controlled stop is issued for uncertain active motion; software cannot
+guarantee a physical stop after cable loss. Reconnect only inspects and polls.
+
+Loss of the controlling TCP client requests stop of an active move. A client
+heartbeat absent for 3 seconds also requests stop. Long MATLAB execution can
+delay client heartbeats; finite acquisition chunks should therefore finish
+before the next move is requested. Serial monitoring continues independently.
+
+State contains a session, sequence, monotonic service timestamp, UTC timestamp,
+reported XY and ages, requested target, motion/connection validity, active move
+ID, limits, errors, configuration, and timings. Completion and fault events are
+separate from telemetry. Only one unacknowledged state frame is sent per client;
+newer state replaces the waiting snapshot. Events have a bounded queue and an
+overflow disconnects the client. This prevents MATLAB stalls from accumulating
+outdated telemetry. On resume the client acknowledges the old frame and gets
+the newest snapshot. It also estimates state age from monotonic timestamps.
+
+WP has separate receive, connection-maintenance, and 4 Hz display paths. Receive
+processing only caches messages. Display updates changed text and existing
+outline graphics while idle, with no call to refreshPlot. Full scene rebuilds
+record `WPFullPlotRebuildCount` and `WPLastFullPlotRebuild_ms` in figure appdata.
+
+## Wire protocol, version 1
+
+TCP binds only to IPv4 localhost and permits one controlling client. Requests
+are ASCII LF-terminated lines, at most 512 bytes. IDs are positive increasing
+decimal integers (at most 15 digits). The service sends a JSON state first;
+requests must use its current session. Never retry a MOVE after a disconnect.
+
+```text
+WP1 session id MOVE ABS x_um y_um settle_ms
+WP1 session id MOVE REL dx_um dy_um settle_ms
+WP1 session id STOP
+WP1 session id PING
+WP1 session id SNAPSHOT
+WP1 session id ACK state_sequence
+```
+
+Responses are LF-terminated JSON objects, `v:1`, with type `state` or `event`.
+Event phases: accepted, dispatched, moving, settling, completed, stopping,
+stopped, rejected, unknown. State progress is reported with active_id, measured
+position, and target. Clients must ACK each consumed state to get newer state;
+events do not need ACKs. PING is required during motion, at least every second.
+The MATLAB client sends it at 0.5-second intervals. Disconnecting a client loses
+its pending result; recovery requires state refresh and a deliberate new request.
+
+## Validation and performance
+
+```powershell
+./stage-service/build.ps1                # also runs C++ core tests
+./stage-service/start.ps1 -Simulate -Motion -Port 49306
+```
+
+Then in a separate MATLAB session with WayPoint on the path:
+
+```matlab
+addpath(genpath(pwd));
+testStageClient(49306);
+```
+
+The simulator deliberately fragments serial replies and supports fault injection
+in the core tests: missing/malformed replies, disconnect, joystick motion,
+stop during query/move, cancellation before dispatch, deduplication, bounds,
+read-only mode, and reconnect without replay. MATLAB tests cover the real TCP
+client, completion gating, finite grabs using a mock ScanImage handle, a busy
+MATLAB interval, graphics reuse, and zero full plot rebuilds from telemetry.
+
+The hardware smoke test is explicit and must have exclusive access to COM5:
+
+```powershell
+./stage-service/smoke-test.ps1 -Hardware          # inspection only
+./stage-service/smoke-test.ps1 -Hardware -Motion  # +100 um, return, stopped 1 mm request, return
+```
+
+This test preserves the original benchmark bounds around (8597,-2412) um.
+Logs go to `stage-service/logs`. The earlier hardware-only PowerShell benchmark
+is retained under `tools/proscan`; do not run it while the service owns COM5.
+
+State metrics include serial reply duration, move acknowledgment duration,
+accepted-to-dispatch delay, position sampling interval, and move-to-completion
+duration including settling. Event timestamps plus a client's receive clock
+measure command round trips. Without an independent physical motion signal,
+exact physical-stop-to-notification latency cannot be measured; it is bounded
+by sampling and controller reporting. Actual acquisition-load validation must
+be performed on the microscope. 38400 baud is a separate manual experiment:
+`--baud 38400` selects the PC port rate but never changes controller baud.
+
+Protocol reference: [Prior ProScan II manual, sections 6.1-6.3 and 6.15](https://www.prior.com/wp-content/uploads/2026/08/ProscanII_EN_UK_Manual.pdf).

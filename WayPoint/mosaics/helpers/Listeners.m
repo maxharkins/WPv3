@@ -4,7 +4,7 @@ classdef Listeners
         lVolumeDone
         lStackDone
     end
-    
+
     methods (Access = public)
         function [obj] = Listeners(hWP)
             if nargin < 1 || isempty(hWP)
@@ -15,59 +15,24 @@ classdef Listeners
             obj.lVolumeDone = addlistener(hWP.hSI.hStackManager, 'nVolumeDone', @(src, evnt) obj.fVolumeDone(src, evnt));
             %obj.lStackDone  = addlistener(hWP.hSI.hStackManager, 'nStackDone', @(src, evnt) obj.fStackDone(src, evnt));
         end
-        
+
         function fFrameDone(~, src, ~)
             %disp('frame called')
             hWP = src.hWP;
             if ~hWP.ListenersONCheckBox.Value
                 return;
             end
+            % A frame event is not an idle acquisition boundary.
+            hWP.hSI.abort();
+            error('WPStage:LegacyFrameSequencing', ...
+                'Frame-driven stage moves are disabled. Use wpRunStageGrabs for confirmed move/grab sequencing.');
 
-            hWP.Sequence.LocalFramesCUR = hWP.Sequence.LocalFramesCUR + 1;
-                        
-            if hWP.Sequence.LocalFramesCUR >= hWP.Sequence.LocalFramesREQ
-                hWP.Sequence.PathIdx = hWP.Sequence.PathIdx +1;
-                hWP.Sequence.LocalFramesCUR = 0;
-            else
-                return;
-            end
+        end
 
-            % a frame is taken at each stage path.
-            if hWP.Sequence.PathIdx == size(hWP.Sequence.StagePath, 1)
-                hWP.Sequence.CountFrames = 1;
-                hWP.Sequence.CountVolumes = 0;
-                hWP.Sequence.CountStacks = 0;
-            elseif hWP.Sequence.PathIdx > size(hWP.Sequence.StagePath, 1)
-                disp('Frames are all done');
-                hWP.ListenersONCheckBox.Value = 0;
-                hWP.Sequence.CountFrames = 0;
-                hWP.Sequence.CountVolumes = 0;
-                hWP.Sequence.CountStacks = 0;
-                return;
-            end
-            globalDest = hWP.Sequence.StagePath(hWP.Sequence.PathIdx, :);
-            movementRequest(hWP, 'stage', globalDest);
+        function fVolumeDone(~, ~, ~)
+            % XY transitions belong to wpRunStageGrabs, not volume callbacks.
         end
-        
-        function fVolumeDone(~, src, ~)
-            % hWP = src.hWP;
-            % if ~hWP.Sequence.CountVolumes
-            %     return;
-            % end
-            % hWP.Sequence.PathIdx = hWP.Sequence.PathIdx +1;
-            % 
-            % % a volume is taken at each stage path.
-            % if hWP.Sequence.PathIdx > size(hWP.Sequence.StagePath, 1)
-            %     disp('Volumes are all done.');
-            %     hWP.Sequence.CountFrames = 0;
-            %     hWP.Sequence.CountVolumes = 0;
-            %     hWP.Sequence.CountStacks = 0;
-            %     return;
-            % end
-            % globalDest = hWP.Sequence.StagePath(hWP.Sequence.PathIdx, :);
-            % movementRequest(hWP, 'stage', globalDest);
-        end
-        
+
         function fStackDone(~, src, ~)
             disp('STACK DONE')
             hWP = src.hWP;
@@ -85,20 +50,16 @@ classdef Listeners
                 return;
             end
             globalDest = hWP.Sequence.StagePath(hWP.Sequence.PathIdx, :);
-            movementRequest(hWP, 'stage', globalDest);
-            
-            disp('Pausing...')
-            pause(8)
-            disp('MIGHT WORK...')
+            if ~strcmpi(hWP.hSI.acqState,'idle')
+                error('WPStage:AcquisitionActive','Stack transition requires ScanImage idle.');
+            end
+            moveId = movementRequest(hWP, 'stage', globalDest);
+            wpWaitForStage(hWP,moveId);
             if hWP.Sequence.isAblation
                 setAblationStack(hWP, hWP.Sequence.hStacks, hWP.Sequence.PathIdx);
             end
-            pause(3)
-            
-            if 1==1
-                notify(hWP.hSICtl.hGUIData.mainControlsV4.startLoopButton, 'Action');
-                disp('SHOULD HAVE WORKED...')
-            end
+            wpAssertStageAt(hWP,globalDest(1:2));
+            hWP.hSI.startGrab();
         end
     end
 end

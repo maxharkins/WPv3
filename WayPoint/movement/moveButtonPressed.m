@@ -17,7 +17,15 @@ function moveButtonPressed(app, object, direction, magnitude)
     if strcmpi(object, 'mask')
         globalDest = app.hMask.Position + relativeDest;
     elseif strcmpi(object, 'stage')
-        globalDest = app.hStage.Position + relativeDest;
+        if isequal(getappdata(app.UIFigure,'WPStageScanActive'),true)
+            error('WPStage:ScanActive','Manual XY moves are disabled during a WP scan.');
+        end
+        if relativeDest(3) ~= 0
+            error('WPStage:XYOnly','The Prior service controls XY only. Use the separate Z controls.');
+        end
+        client = wpGetStageClient(app);
+        client.queueJog(relativeDest(1:2),app.Settings.StageSettle_ms);
+        return;
     end
         
     movementRequest(app, object, globalDest);

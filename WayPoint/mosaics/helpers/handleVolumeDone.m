@@ -1,6 +1,6 @@
 function handleVolumeDone(src,event)
     hWP = src.hWP;
-    globalDest = hWP.hStage.Position + [-50, 00, 00];
-    movementRequest(hWP, 'stage', globalDest)
-    disp('volume done')
+    hWP.hSI.abort();
+    error('WPStage:LegacyVolumeSequencing', ...
+        'Volume-driven stage moves are disabled. Use wpRunStageGrabs.');
 end

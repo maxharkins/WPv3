@@ -10,5 +10,10 @@ function StackDone(app, eventData)
     if app.PathIdx > size(app.hWells(WellIdx).(pathObj).Coordinates, 1)
         return;
     end
-    goToStagePath(app, app.ImagingType, WellIdx, app.PathIdx)
+    if ~strcmpi(app.hSI.acqState,'idle')
+        error('WPStage:AcquisitionActive','Stack transition requires ScanImage idle.');
+    end
+    path = app.hWells(WellIdx).(pathObj).Coordinates;
+    moveId = goToStagePath(app,path,app.PathIdx);
+    wpWaitForStage(app,moveId);
 end

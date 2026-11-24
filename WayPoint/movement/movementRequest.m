@@ -1,15 +1,12 @@
-function movementRequest(app, object, globalDest)
+function moveId = movementRequest(app, object, globalDest, varargin)
     % object is 'stage', 'nodes', or 'cassette' (cassette not set up yet).
     % globalDest is [x y z].
+    moveId = '';
     if strcmp(object, 'stage')
-        prevDest = app.hStage.Position;
-        relativeDest = globalDest - prevDest;
-        resolvedDest = moveStage(app, globalDest, relativeDest);
-        app.hStage.Position = resolvedDest;
+        moveId = moveStage(app, globalDest, varargin{:});
     elseif strcmp(object, 'mask')
         app.hMask.Position = globalDest;
         app.hMask = app.hMask.UpdateGeometry;
+        refreshPlot(app);
     end
-
-    refreshPlot(app);
-end 
+end

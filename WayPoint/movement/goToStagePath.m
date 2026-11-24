@@ -1,4 +1,4 @@
-function goToStagePath(hWP, stagePath, pathIdx)
+function moveId = goToStagePath(hWP, stagePath, pathIdx, varargin)
     globalDest = stagePath(pathIdx, :);
-    movementRequest(hWP, 'stage', globalDest);
+    moveId = movementRequest(hWP, 'stage', globalDest, varargin{:});
 end

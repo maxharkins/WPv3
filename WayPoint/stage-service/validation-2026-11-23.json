@@ -1,0 +1,102 @@
+{
+  "date_local": "2026-11-23",
+  "controller": "Prior H30XYE / H101ALI / firmware 3.29 / serial 67752",
+  "baud": 9600,
+  "core_tests": "passed",
+  "matlab": {
+    "simulated": {
+      "passed": true,
+      "hardware": false,
+      "actual_acquisition": false,
+      "initial_um": [
+        8597,
+        -2412
+      ],
+      "final_um": [
+        8597,
+        -2412
+      ],
+      "telemetry_full_rebuilds": 0,
+      "display_ms": 10.0736,
+      "outline_ms": 1.9562,
+      "completed_moves": 8,
+      "metrics": {
+        "last_serial_ms": 1.9033999999956,
+        "last_move_ack_ms": 1.49349999999686,
+        "position_interval_ms": 52.6719000000012,
+        "last_dispatch_wait_ms": 0.068200000008801,
+        "last_move_completion_ms": 164.337
+      }
+    },
+    "hardware": {
+      "passed": true,
+      "hardware": true,
+      "actual_acquisition": false,
+      "initial_um": [
+        5350,
+        -8838
+      ],
+      "final_um": [
+        5350,
+        -8838
+      ],
+      "telemetry_full_rebuilds": 0,
+      "display_ms": 16.0229,
+      "outline_ms": 3.1144,
+      "completed_moves": 8,
+      "metrics": {
+        "last_serial_ms": 19.5759000000107,
+        "last_move_ack_ms": 24.2020000000048,
+        "position_interval_ms": 49.969299999997,
+        "last_dispatch_wait_ms": 6.75890000000072,
+        "last_move_completion_ms": 307.875800000009
+      }
+    },
+    "utc": "24-Nov-2026 01:40:19"
+  },
+  "hardware_smoke": {
+    "passed": true,
+    "initial_um": [
+      5350,
+      -8838
+    ],
+    "final_um": [
+      5350,
+      -8838
+    ],
+    "accept_to_dispatch_ms": [
+      4.955500000000029,
+      5.526599999999689,
+      0.25880000000006476,
+      0.2667999999998756
+    ],
+    "controller_ack_ms": [
+      25.45920000000001,
+      24.564000000000306,
+      25.035999999999603,
+      23.725400000000263
+    ],
+    "stop_to_confirmed_idle_ms": 69.04660000000013,
+    "small_move_roundtrip_including_100ms_settle_ms": [
+      394.5806,
+      404.6234,
+      433.936
+    ],
+    "original_test_anchor_um": [
+      8597,
+      -2412
+    ],
+    "bounds_radius_um": 10000
+  },
+  "not_validated": [
+    "Actual ScanImage acquisition under load",
+    "38400 baud",
+    "Independent physical-stop timestamp",
+    "Physical joystick exercised during C++ monitoring"
+  ],
+  "notes": [
+    "MATLAB hardware test used real XY motion and graphics but mocked acquisition.",
+    "No home, zero, index, baud, speed, direction, resolution, or encoder settings changed.",
+    "The hardware was returned to its freshly read position, not the earlier benchmark position."
+  ]
+}
