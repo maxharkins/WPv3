@@ -9,6 +9,7 @@ classdef StageTestApp < handle
         aPath
         hSI
         isCancelled = false
+        isPaused = false
     end
     methods
         function obj = StageTestApp()

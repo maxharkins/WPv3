@@ -9,8 +9,9 @@ struct Rig {
     wp::Simulator sim;wp::Options options;
     std::vector<std::string> messages;std::unique_ptr<wp::Core> core;
     double now=0;int generation=0;
-    explicit Rig(bool motion=true) {
+    explicit Rig(bool motion=true,bool bounded=true) {
         options.motion=motion;
+        options.radiusUm=bounded?10000:0; // Optional test box, disabled in normal operation.
         core=std::make_unique<wp::Core>(sim,options,[&](const std::string&s){messages.push_back(s);},[&]{return "session"+std::to_string(++generation);});
     }
     void advance(double ms){double end=now+ms;while(now<end){now+=2;sim.now=now;core->tick(now);}}
@@ -21,6 +22,11 @@ struct Rig {
 };
 }
 int main(){try {
+    {
+        Rig r(true,false);r.connect();r.command("1","MOVE ABS -11000 -30000 100");r.advance(100);
+        require(r.moves()==1,"Normal operation must not retain the initial benchmark box");
+        require(r.messages.back().find("\"software_bounds_um\":null")!=std::string::npos,"Disabled bounds reported explicitly");
+    }
     {
         wp::Framer f('\r',16);require(f.feed("12,").empty(),"Partial frame retained");
         auto lines=f.feed("34\r0\r");require(lines.size()==2&&lines[0]=="12,34"&&lines[1]=="0","Coalesced frames");

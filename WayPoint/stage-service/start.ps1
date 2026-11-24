@@ -1,5 +1,5 @@
 param([switch]$Motion,[switch]$Simulate,[int]$Port=49305,[int]$Baud=9600,
-    [double]$AnchorX,[double]$AnchorY,[double]$RadiusUm=10000)
+    [double]$AnchorX,[double]$AnchorY,[double]$RadiusUm=0)
 $ErrorActionPreference='Stop'
 $exe=Join-Path $PSScriptRoot 'build/proscan-service.exe'
 if(-not(Test-Path -LiteralPath $exe)){throw 'Build first: ./stage-service/build.ps1'}
@@ -13,7 +13,7 @@ if($PSBoundParameters.ContainsKey('AnchorX')){
 }
 if($Motion){$arguments+='--enable-motion'}
 if($Simulate){$arguments+='--simulate'}
-$stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
+$stamp=(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+"-$Port"
 $arguments+=@('--log',('"'+(Join-Path $logDir "$stamp-state.jsonl")+'"'))
 $process=Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $logDir "$stamp-stdout.log") `

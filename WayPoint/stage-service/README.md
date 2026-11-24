@@ -80,9 +80,10 @@ are converted through the reported resolution. The Arduino 2.5 scaling and X
 inversion are removed. Service coordinates retain the controller's axes and
 origin; old WP geometry needs alignment to that coordinate system before use.
 
-By default software bounds are +/-10 mm on each axis around the first verified
-idle position. The anchor is retained across serial reconnections within that
-process. A service restart establishes a new anchor unless explicitly supplied:
+Normal operation has no artificial software travel box (`--radius-um 0`).
+The +/-10 mm box belonged only to the initial benchmark and is not a controller
+travel limit. Hardware limit-switch checks remain active. An optional box can
+still be enabled explicitly for a bounded test:
 
 ```powershell
 ./stage-service/build/proscan-service.exe --enable-motion --anchor-x 8597 --anchor-y -2412 --radius-um 10000

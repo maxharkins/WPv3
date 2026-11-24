@@ -78,4 +78,13 @@ function initializeApp(hWP)
     refreshPlot(hWP);
     axis(hWP.Axes_XYZ, 'equal');
     wpInitializeStageClient(hWP);
+    designMenu=uimenu(hWP.UIFigure,'Text','Design');
+    uimenu(designMenu,'Text','Design workspace…', ...
+        'MenuSelectedFcn',@(~,~)wpOpenDesignWorkspace(hWP));
+    if isprop(hWP,'Extrusion_Grid_2')
+        channelButton=uibutton(hWP.Extrusion_Grid_2,'Text','Two-point channel ablation...', ...
+            'ButtonPushedFcn',@(~,~)wpOpenChannelPlanner(hWP));
+        channelButton.Layout.Row=2;
+        channelButton.Layout.Column=[1 2];
+    end
 end

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="960" viewBox="0 0 1200 960">
+<defs>
+ <style>text{font-family:Segoe UI,Arial,sans-serif;fill:#20344a} .muted{fill:#60768b;font-size:13px}.title{font-size:22px;font-weight:650}.label{font-size:14px;font-weight:600}.small{font-size:12px}.button{fill:#f4f7fa;stroke:#c5d1dc}.card{fill:white;stroke:#d9e2eb}.tile{fill:#edf4fa;stroke:#91a9c0;stroke-width:1.5}.num{font-size:13px;font-weight:650;text-anchor:middle}.accent{fill:#1468bd}.mono{font-family:Consolas,monospace;font-size:13px}</style>
+ <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7" fill="#3788cf"/></marker>
+ <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#e8eef4"/></pattern>
+ <pattern id="preview" width="100" height="75" patternUnits="userSpaceOnUse"><rect width="100" height="75" fill="#334746"/><path d="M-10 65 Q20 0 60 45T110 10 M0 20Q40 65 95 25" fill="none" stroke="#a1c1a4" stroke-width="5" opacity=".7"/><circle cx="25" cy="22" r="10" fill="#dae4bf" opacity=".65"/><circle cx="72" cy="60" r="7" fill="#dae4bf" opacity=".5"/></pattern>
+</defs>
+<rect width="1200" height="960" fill="#eef3f8"/>
+<text x="32" y="43" class="title">Image Tiling Settings</text><text x="32" y="67" class="muted">Proposed WP mosaic planner · design only · preview imagery is illustrative</text>
+<rect x="32" y="88" width="285" height="660" rx="12" class="card"/>
+<text x="52" y="120" class="label">1  Mark the area</text>
+<text x="52" y="147" class="muted">Move with joystick or WP arrows.</text>
+<text x="52" y="173" class="mono">Now X 8356  Y −8839 µm</text>
+<rect x="52" y="190" width="116" height="34" rx="6" fill="#1468bd"/><text x="67" y="212" style="fill:white;font-size:13px">Set corner A</text>
+<rect x="177" y="190" width="120" height="34" rx="6" class="button"/><text x="191" y="212" class="small">Set corner B</text>
+<text x="52" y="252" class="mono">A  (7900, −9200)</text><text x="52" y="275" class="mono">B  (8350, −8950)</text>
+<text x="52" y="303" class="muted">Opposite corners · either order</text>
+<path d="M52 322H297" stroke="#e1e8f0"/>
+<text x="52" y="352" class="label">2  Review coverage</text>
+<text x="52" y="381" class="small">Zoom</text><rect x="205" y="362" width="92" height="29" rx="4" class="button"/><text x="219" y="381" class="small">6 ×  [SI]</text>
+<text x="52" y="412" class="muted">FOV: 150 × 150 µm, approximately</text>
+<text x="52" y="440" class="small">Overlap</text><text x="219" y="440" class="small">10%  ⚙</text>
+<text x="52" y="468" class="small">Path</text><text x="209" y="468" class="small">Snake ▾</text>
+<rect x="52" y="489" width="245" height="57" rx="7" fill="#eaf3fc"/><text x="66" y="512" class="label">12 tiles · full area covered</text><text x="66" y="532" class="small">Diagram schematic, not to scale</text>
+<path d="M52 565H297" stroke="#e1e8f0"/>
+<text x="52" y="594" class="label">3  Prepare acquisition</text>
+<text x="52" y="621" class="small">Mode: use current ScanImage stack</text>
+<text x="52" y="644" class="small">Review: channels · Z · repeats · save path</text>
+<rect x="52" y="663" width="245" height="36" rx="6" fill="#1468bd"/><text x="93" y="687" style="fill:white;font-size:14px">Prepare Mosaic…</text>
+<text x="52" y="725" class="muted">Then press GRAB in ScanImage.</text>
+<rect x="340" y="88" width="828" height="660" rx="12" class="card"/>
+<text x="361" y="120" class="label">XY coverage &amp; captured images</text><text x="361" y="144" class="muted">Controller coordinates (µm) · pan / zoom · click a tile for its record</text>
+<rect x="361" y="164" width="102" height="30" rx="5" class="button"/><text x="378" y="184" class="small">Fit area</text>
+<rect x="472" y="164" width="138" height="30" rx="5" class="button"/><text x="486" y="184" class="small">Center on stage</text>
+<text x="631" y="184" class="small">☑ Images  ☑ Footprints  ☑ Path  ☑ Marks</text>
+<rect x="377" y="213" width="766" height="346" fill="url(#grid)" stroke="#dbe4ed"/>
+<text x="392" y="235" class="small">Y (µm)</text><text x="1070" y="541" class="small">X (µm)</text>
+<g>
+<rect x="462" y="255" width="124" height="90" fill="url(#preview)" stroke="#409b77" stroke-width="2"/>
+<rect x="570" y="255" width="124" height="90" fill="url(#preview)" stroke="#409b77" stroke-width="2"/>
+<rect x="678" y="255" width="124" height="90" fill="url(#preview)" stroke="#409b77" stroke-width="2"/>
+<rect x="786" y="255" width="124" height="90" class="tile"/>
+<rect x="462" y="333" width="124" height="90" class="tile"/><rect x="570" y="333" width="124" height="90" class="tile"/><rect x="678" y="333" width="124" height="90" class="tile"/><rect x="786" y="333" width="124" height="90" class="tile"/>
+<rect x="462" y="411" width="124" height="90" class="tile"/><rect x="570" y="411" width="124" height="90" class="tile"/><rect x="678" y="411" width="124" height="90" class="tile"/><rect x="786" y="411" width="124" height="90" class="tile"/>
+</g>
+<rect x="478" y="269" width="416" height="218" fill="none" stroke="#bb61b3" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M524 300H848V378H524V456H848" fill="none" stroke="#3788cf" stroke-width="2.5" marker-end="url(#arrow)"/>
+<g fill="white" stroke="#3788cf" stroke-width="2"><circle cx="524" cy="300" r="13"/><circle cx="632" cy="300" r="13"/><circle cx="740" cy="300" r="13"/><circle cx="848" cy="300" r="13"/><circle cx="848" cy="378" r="13"/><circle cx="740" cy="378" r="13"/><circle cx="632" cy="378" r="13"/><circle cx="524" cy="378" r="13"/><circle cx="524" cy="456" r="13"/><circle cx="632" cy="456" r="13"/><circle cx="740" cy="456" r="13"/><circle cx="848" cy="456" r="13"/></g>
+<g class="num"><text x="524" y="305">1</text><text x="632" y="305">2</text><text x="740" y="305">3</text><text x="848" y="305">4</text><text x="848" y="383">5</text><text x="740" y="383">6</text><text x="632" y="383">7</text><text x="524" y="383">8</text><text x="524" y="461">9</text><text x="632" y="461">10</text><text x="740" y="461">11</text><text x="848" y="461">12</text></g>
+<circle cx="478" cy="487" r="6" fill="#bb61b3"/><text x="451" y="517" class="label">A</text><circle cx="894" cy="269" r="6" fill="#bb61b3"/><text x="908" y="265" class="label">B</text>
+<path d="M978 357V395M959 376H997" stroke="#ef9631" stroke-width="3"/><text x="963" y="416" class="small">Live stage</text>
+<text x="391" y="589" class="small">■ Captured (3)    ○ Planned centers    ┄ Requested area    + Live stage</text>
+<rect x="361" y="610" width="786" height="67" rx="7" fill="#f2f6fa"/>
+<text x="377" y="633" class="label">Tile 3 · complete</text><text x="377" y="656" class="small">Measured XY · acquisition settings · Z range · timestamp · TIFF files</text>
+<rect x="361" y="694" width="152" height="32" rx="5" class="button"/><text x="376" y="715" class="small">Clear image overlays</text>
+<rect x="524" y="694" width="140" height="32" rx="5" class="button"/><text x="539" y="715" class="small">Reset area &amp; plan</text>
+<text x="687" y="715" class="muted">Clear overlays never deletes saved images.</text>
+<text x="32" y="789" class="title">One tile at a time, with a confirmed acquisition boundary</text>
+<g><rect x="32" y="811" width="205" height="63" rx="8" class="card"/><text x="48" y="836" class="label">Move to tile center</text><text x="48" y="856" class="small">Stage service owns COM5</text>
+<rect x="265" y="811" width="205" height="63" rx="8" class="card"/><text x="281" y="836" class="label">Confirm &amp; settle</text><text x="281" y="856" class="small">Measured position, move ID</text>
+<rect x="498" y="811" width="205" height="63" rx="8" class="card"/><text x="514" y="836" class="label">Acquire full tile</text><text x="514" y="856" class="small">Frame / stack / volume recipe</text>
+<rect x="731" y="811" width="205" height="63" rx="8" class="card"/><text x="747" y="836" class="label">Save &amp; record</text><text x="747" y="856" class="small">TIFF + per-tile metadata</text>
+<rect x="964" y="811" width="204" height="63" rx="8" class="card"/><text x="980" y="836" class="label">Update preview</text><text x="980" y="856" class="small">Thumbnail, then next tile</text></g>
+<g stroke="#3788cf" stroke-width="2" marker-end="url(#arrow)"><path d="M240 842H260"/><path d="M473 842H493"/><path d="M706 842H726"/><path d="M939 842H959"/></g>
+<text x="32" y="913" class="muted">No movement while marking or planning. Preparing arms the plan; it does not start acquisition.</text>
+<text x="32" y="936" class="muted">Faults pause progression. Completed tiles and source files remain available; resuming is an explicit action.</text>
+</svg>

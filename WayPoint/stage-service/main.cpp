@@ -72,10 +72,10 @@ int main(int argc,char**argv) {
             else if(a=="--anchor-x")ax=wp::numeric(value());
             else if(a=="--anchor-y")ay=wp::numeric(value());
             else if(a=="--log")logPath=value();
-            else if(a=="--help") {std::cout<<"proscan-service [--enable-motion] [--simulate] [--com COM5] [--baud 9600|38400] [--tcp-port 49305] [--poll-ms 200] [--radius-um 10000] [--anchor-x um --anchor-y um] [--log file.jsonl]\nRead-only by default. Never homes, zeros, changes settings, or replays moves.\n";return 0;}
+            else if(a=="--help") {std::cout<<"proscan-service [--enable-motion] [--simulate] [--com COM5] [--baud 9600|38400] [--tcp-port 49305] [--poll-ms 200] [--radius-um 0] [--anchor-x um --anchor-y um] [--log file.jsonl]\nRead-only by default. Never homes, zeros, changes settings, or replays moves.\n";return 0;}
             else throw std::runtime_error("Unknown option "+a);
         }
-        if((baud!=9600&&baud!=38400)||tcpPort<1024||tcpPort>65535||options.pollMs<30||options.pollMs>250||options.radiusUm<100||options.radiusUm>10000||ax.has_value()!=ay.has_value())throw std::runtime_error("Invalid configuration arguments");
+        if((baud!=9600&&baud!=38400)||tcpPort<1024||tcpPort>65535||options.pollMs<30||options.pollMs>250||(options.radiusUm!=0&&(options.radiusUm<100||options.radiusUm>1000000))||ax.has_value()!=ay.has_value())throw std::runtime_error("Invalid configuration arguments");
         if(ax)options.anchor=std::make_pair(*ax,*ay);
         WSADATA ws{};if(WSAStartup(MAKEWORD(2,2),&ws))throw std::runtime_error("WSAStartup failed");winsock=true;
         listener=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);if(listener==INVALID_SOCKET)throw std::runtime_error("Socket creation failed");

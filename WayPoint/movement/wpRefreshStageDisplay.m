@@ -32,7 +32,7 @@ function wpRefreshStageDisplay(app,client)
     if ~isempty(fieldnames(state)) && numel(state.target_xy_um) == 2
         tooltip = sprintf('Requested target: X %g, Y %g um. %s',state.target_xy_um(1),state.target_xy_um(2),tooltip);
     end
-    tooltip = ['Edit X/Y and press Enter to move. Also accepts (x,y) or x,y in um. ' tooltip];
+    tooltip = ['Edit X/Y and press Enter. X=8356 or Y=-8839 changes only that axis; (x,y) changes both. Units: um. ' tooltip];
     if ~strcmp(app.Stage_Position_Edit_Field.Tooltip,tooltip), app.Stage_Position_Edit_Field.Tooltip = tooltip; end
     setappdata(app.UIFigure,'WPLastStageDisplay_ms',1000*toc(displayClock));
 end

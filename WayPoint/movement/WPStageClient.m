@@ -6,6 +6,8 @@ classdef WPStageClient < handle
         LastFault = 'Stage service not connected'
         CompletionCount = 0
         LastReceiveInterval_ms = NaN
+        TelemetryRecoveryCount = 0
+        LastRecoveryReason = ''
     end
     properties (Access = private)
         Socket = []
@@ -48,10 +50,10 @@ classdef WPStageClient < handle
             obj.connect();
             obj.ReceiveTimer = timer('ExecutionMode','fixedSpacing', ...
                 'Period',0.05,'StartDelay',0.5,'BusyMode','drop', ...
-                'Name','WP stage receive','TimerFcn',@(~,~)obj.ioTick());
+                'Name','WP stage receive','TimerFcn',{@wpStageClientTick,obj,'receive'});
             obj.MaintenanceTimer = timer('ExecutionMode', 'fixedSpacing', ...
                 'Period', 0.5, 'StartDelay',0.5,'BusyMode', 'drop', 'Name', 'WP stage connection', ...
-                'TimerFcn', @(~,~)obj.maintenance());
+                'TimerFcn', {@wpStageClientTick,obj,'maintenance'});
             start(obj.MaintenanceTimer);
             start(obj.ReceiveTimer);
         end
@@ -64,6 +66,10 @@ classdef WPStageClient < handle
                 stop(obj.MaintenanceTimer); delete(obj.MaintenanceTimer);
             end
             obj.drop('Stage client closed');
+        end
+        function serviceTick(obj,kind)
+            if obj.Deleting, return; end
+            if strcmp(kind,'receive'), obj.ioTick(); else, obj.maintenance(); end
         end
         function tf = isFresh(obj,maxAgeMs)
             if nargin < 2, maxAgeMs = 500; end % Strict default for control/scan gating.
@@ -136,20 +142,33 @@ classdef WPStageClient < handle
                     try obj.stop(); catch, end
                     error('WPStage:Cancelled','Stage wait cancelled; stop requested.');
                 end
-                if ~obj.isFresh() && toc(started) > 1
-                    try obj.stop(); catch, end
-                    error('WPStage:Stale','Stage state stale or disconnected; scan will not advance.');
-                end
                 obj.maintenance(); pause(0.005);
             end
             try obj.stop(); catch, end
             error('WPStage:Timeout','Stage completion timeout; outcome unknown.');
         end
+        function state=waitForFresh(obj,timeoutS,cancelled)
+            if nargin<2,timeoutS=10;end
+            if nargin<3,cancelled=@()false;end
+            started=tic;recovering=false;
+            while true
+                obj.maintenance();obj.pump();
+                if obj.isFresh(),state=obj.Latest;return;end
+                if ~recovering
+                    recovering=true;obj.TelemetryRecoveryCount=obj.TelemetryRecoveryCount+1;
+                    obj.LastRecoveryReason=sprintf('Waiting for fresh telemetry: %s',obj.LastFault);
+                    fprintf('[WP stage] %s\n',obj.LastRecoveryReason);
+                end
+                if cancelled(),error('WPStage:Cancelled','Cancelled while waiting for stage telemetry.');end
+                if toc(started)>timeoutS,error('WPStage:Stale','Stage telemetry did not recover within %g seconds: %s',timeoutS,obj.LastFault);end
+                pause(.02);
+            end
+        end
         function assertReady(obj)
             obj.pump();
             if ~obj.isFresh() || ~isequal(obj.Latest.moving,false) || ~isempty(obj.PendingMove) || ...
                     (~obj.JogDispatching && ~isempty(obj.JogQueue))
-                error('WPStage:NotReady','Fresh, idle stage state is required before acquisition.');
+                error('WPStage:NotReady','Stage is busy or telemetry is stale. Wait for the current move to finish and try again.');
             end
             if ~isempty(obj.Latest.limit_bits) && obj.Latest.limit_bits ~= 0
                 error('WPStage:Limit','A stage hardware limit is active.');

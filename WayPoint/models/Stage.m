@@ -42,13 +42,7 @@ classdef Stage
                 obj.Plot = line(app.Axes_XYZ,'XData',xCorners,'YData',yCorners, ...
                     'ZData',zCorners,obj.PlotStyle{:});
             else
-                camera = {app.Axes_XYZ.CameraPosition,app.Axes_XYZ.CameraTarget, ...
-                    app.Axes_XYZ.CameraUpVector,app.Axes_XYZ.CameraViewAngle};
-                limits = {app.Axes_XYZ.XLim,app.Axes_XYZ.YLim,app.Axes_XYZ.ZLim};
                 set(obj.Plot,'XData',xCorners,'YData',yCorners,'ZData',zCorners);
-                set(app.Axes_XYZ,'XLim',limits{1},'YLim',limits{2},'ZLim',limits{3}, ...
-                    'CameraPosition',camera{1},'CameraTarget',camera{2}, ...
-                    'CameraUpVector',camera{3},'CameraViewAngle',camera{4});
             end
             obj.DisplayedPosition = obj.Position;
             if all(isfinite(obj.Position(1:2))), obj.Plot.Visible = 'on';

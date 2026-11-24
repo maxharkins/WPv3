@@ -19,7 +19,7 @@ struct Link {
 struct Options {
     bool motion = false;
     double pollMs = 200, serialTimeoutMs = 400, moveTimeoutMs = 30000;
-    double toleranceUm = 2, radiusUm = 10000;
+    double toleranceUm = 2, radiusUm = 0;
     std::optional<std::pair<double,double>> anchor;
 };
 struct Transaction {
@@ -190,7 +190,7 @@ class Core {
         if (now_-m.dispatched > options_.moveTimeoutMs) { fail("Movement timeout; outcome unknown"); return; }
         if (!valid_ || positionAt_ < m.ack || statusAt_ < m.ack) return;
         if (limits_ > 0) { fail("Hardware limit active during move"); return; }
-        if (options_.anchor && (std::abs(x_-options_.anchor->first) > options_.radiusUm || std::abs(y_-options_.anchor->second) > options_.radiusUm)) {
+        if (options_.radiusUm > 0 && options_.anchor && (std::abs(x_-options_.anchor->first) > options_.radiusUm || std::abs(y_-options_.anchor->second) > options_.radiusUm)) {
             fail("Reported position outside software bounds"); return;
         }
         bool at = std::abs(x_-m.x) <= options_.toleranceUm && std::abs(y_-m.y) <= options_.toleranceUm;
@@ -242,7 +242,7 @@ public:
             Move m; m.command = c; m.accepted = now_; m.dispatched = -1;
             m.x = std::round((c.mode == "ABS" ? c.x : x_+c.x)/resolution_)*resolution_;
             m.y = std::round((c.mode == "ABS" ? c.y : y_+c.y)/resolution_)*resolution_;
-            if (!options_.anchor || std::abs(m.x-options_.anchor->first) > options_.radiusUm-10 || std::abs(m.y-options_.anchor->second) > options_.radiusUm-10) {
+            if (options_.radiusUm > 0 && (!options_.anchor || std::abs(m.x-options_.anchor->first) > options_.radiusUm-10 || std::abs(m.y-options_.anchor->second) > options_.radiusUm-10)) {
                 event(c.id,"rejected","Target outside software bounds (10 um boundary margin)"); return;
             }
             move_ = m; error_.clear(); event(c.id,"accepted"); publish();
@@ -303,7 +303,7 @@ public:
                 }
             }
             if (positionAt_ >= 0 && now_-positionAt_ > 300) valid_ = false;
-            if (connected_ && !options_.anchor && valid_ && moving_ == 0) options_.anchor = std::make_pair(x_,y_);
+            if (options_.radiusUm > 0 && connected_ && !options_.anchor && valid_ && moving_ == 0) options_.anchor = std::make_pair(x_,y_);
             if (now_-lastPublish_ >= 50) publish();
         } catch (const std::exception& e) { fail(e.what()); }
     }
@@ -314,7 +314,7 @@ public:
         std::string target = move_ ? "["+number(move_->x)+","+number(move_->y)+"]" : lastTarget_;
         if (move_) lastTarget_ = target;
         std::string bounds = "null";
-        if (options_.anchor) bounds = "["+number(options_.anchor->first-options_.radiusUm)+","+number(options_.anchor->first+options_.radiusUm)+","+number(options_.anchor->second-options_.radiusUm)+","+number(options_.anchor->second+options_.radiusUm)+"]";
+        if (options_.radiusUm > 0 && options_.anchor) bounds = "["+number(options_.anchor->first-options_.radiusUm)+","+number(options_.anchor->first+options_.radiusUm)+","+number(options_.anchor->second-options_.radiusUm)+","+number(options_.anchor->second+options_.radiusUm)+"]";
         emit_("{\"v\":1,\"type\":\"state\",\"session\":"+jsonQuote(session_)+",\"sequence\":"+std::to_string(sequence_)+
             ",\"service_ms\":"+number(now_)+",\"utc_ms\":"+number(std::chrono::duration<double,std::milli>(std::chrono::system_clock::now().time_since_epoch()).count())+",\"connected\":"+(connected_?"true":"false")+
             ",\"valid\":"+(fresh?"true":"false")+",\"motion_enabled\":"+(options_.motion&&motionReady_?"true":"false")+

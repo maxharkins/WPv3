@@ -6,9 +6,9 @@ function init3Dplot(obj)
     zlabel(obj.Axes_XYZ, 'Z-axis');
     view(obj.Axes_XYZ, 3);
 
-    xlim(obj.Axes_XYZ, [-3000, 3000]);
-    ylim(obj.Axes_XYZ, [-3000, 3000]);
-    zlim(obj.Axes_XYZ, [-50, 50]);
+    set(obj.Axes_XYZ,'XLimMode','auto','YLimMode','auto','ZLimMode','auto', ...
+        'CameraPositionMode','auto','CameraTargetMode','auto', ...
+        'CameraUpVectorMode','auto','CameraViewAngleMode','auto');
 
     axis(obj.Axes_XYZ, 'off');
     obj.Axes_XYZ.Clipping = 'off';

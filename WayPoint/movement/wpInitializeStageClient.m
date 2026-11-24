@@ -9,6 +9,8 @@ function wpInitializeStageClient(app,port)
     menu = uicontextmenu(app.UIFigure);
     uimenu(menu,'Text','Move XY to...','MenuSelectedFcn',@(~,~)wpStageMoveDialog(app));
     uimenu(menu,'Text','Stop XY stage','MenuSelectedFcn',@(~,~)wpStopStage(app));
+    uimenu(menu,'Text','Two-point channel ablation...','MenuSelectedFcn',@(~,~)wpOpenChannelPlanner(app));
+    uimenu(menu,'Text','Design workspace...','MenuSelectedFcn',@(~,~)wpOpenDesignWorkspace(app));
     app.Stage_Position_Edit_Field.ContextMenu = menu;
     app.Stage_Position_Edit_Field.Editable = 'on';
     app.Stage_Position_Edit_Field.FontName = 'Consolas';
@@ -20,7 +22,7 @@ function wpInitializeStageClient(app,port)
     app.Settings.StageSettle_ms = 100;
     displayTimer = timer('ExecutionMode','fixedSpacing','Period',0.25,'StartDelay',1, ...
         'BusyMode','drop','Name','WP stage display', ...
-        'TimerFcn',@(~,~)wpRefreshStageDisplay(app,client));
+        'TimerFcn',{@wpStageDisplayTick,app,client});
     setappdata(app.UIFigure,'WPStageDisplayTimer',displayTimer);
     destruction = addlistener(app.UIFigure,'ObjectBeingDestroyed',@(~,~)cleanup(client,displayTimer));
     setappdata(app.UIFigure,'WPStageCleanupListener',destruction);
