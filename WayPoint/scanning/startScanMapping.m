@@ -23,6 +23,7 @@ function startScanMapping(hWP)
     stageScanGuard = onCleanup(@()releaseStageScan(hWP)); %#ok<NASGU>
     setPauseButtonText(hWP, "Pause");
     syncZSliceSelectionFromUI(hWP);
+    wpValidateMeshPlayback(hWP.hStacks);
 
     % ---- time estimate for entire stack (your existing helper)
     figure
@@ -83,7 +84,7 @@ function startScanMapping(hWP)
         zMaxDeltaGuard   = 800;     % absolute guardrail (µm)
         [scanPathFig, scanPathAx] = ensureScanPathAxes([], []);
 
-        % ---- Z tracking (no hardware query anchoring)
+        % ---- Anchor Z in ScanImage's queried, zeroed sample frame.
         maskZOffset_um = hWP.hMask.Position(3);
         zTracked_um = resolveTrackedStageZ(hWP);
         if ~isfinite(zTracked_um)
@@ -95,8 +96,11 @@ function startScanMapping(hWP)
         if hasFirstTarget
             startupDelta = abs(zTracked_um - zFirstTarget_um);
             if startupDelta >= zMaxDeltaGuard
-                warning('Refusing startup: current %.2f µm, first target %.2f µm (Δ=%.2f µm)', ...
-                    zTracked_um, zFirstTarget_um, startupDelta);
+                warning('WPScan:StartupZGuard', ...
+                    ['Scan startup refused: Z stage move in ScanImage zeroed sample coordinates. ' ...
+                     'Current Z %.2f um; first target Z %.2f um; delta %.2f um; limit < %.2f um. ' ...
+                     'Check the ScanImage Z zero, mask Z offset, and planned layer Z values.'], ...
+                    zTracked_um, zFirstTarget_um, startupDelta, zMaxDeltaGuard);
                 runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
                 runLog.status = "aborted_guardrail";
                 runLog.layers(end+1) = buildLayerRecord(0, 0, NaN, zFirstTarget_um, 0, NaN, 0, "z_guardrail_abort_startup", "Exceeded startup Z delta guard.", startupDelta); %#ok<AGROW>
@@ -214,8 +218,11 @@ function startScanMapping(hWP)
             
             % ---- guardrail
             if zDelta >= zMaxDeltaGuard
-                warning('Refusing Z move: current %.2f µm, target %.2f µm (Δ=%.2f µm)', ...
-                        zTracked_um, zWorld, zDelta);
+                warning('WPScan:LayerZGuard', ...
+                    ['Z stage move refused at tile %d, layer %d (ScanImage zeroed sample frame). ' ...
+                     'Current Z %.2f um; target Z %.2f um = local layer %.2f + mask offset %.2f um; ' ...
+                     'delta %.2f um; limit < %.2f um.'], ...
+                    tileIdx, zIdx, zTracked_um, zWorld, zLocal, maskZOffset_um, zDelta, zMaxDeltaGuard);
                 runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
                 runLog.status = "aborted_guardrail";
                 runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, 0, NaN, 0, "z_guardrail_abort", "Exceeded Z delta guard.", zDelta); %#ok<AGROW>
@@ -274,8 +281,20 @@ function startScanMapping(hWP)
             totalLength_um = 0;
             for cIdx = 1:numel(chunks)
                 segXY = chunks(cIdx).xy;
-                assert(all(abs(segXY(:,1))<=500 & abs(segXY(:,2))<=500), ...
-                    'Path exceeds ±500 µm bounds.');
+                if any(~isfinite(segXY(:))) || any(any(abs(segXY(:,1:2)) > 500))
+                    error('WPScan:GalvoXYBounds', ...
+                        ['Galvo XY scan trajectory rejected at tile %d, layer %d, segment %d ' ...
+                         '(travel=%d; target Z %.2f um in ScanImage zeroed sample frame).\n' ...
+                         'Trajectory coordinates supplied for tile-local galvo playback: ' ...
+                         'X [%.3f, %.3f] um; Y [%.3f, %.3f] um. ' ...
+                         'Each axis must be finite and within [-500, +500] um.\n' ...
+                         'This limit applies to the XY scan trajectory before the playback offset [-55, +16] um, ' ...
+                         'not stage XY tile centers or Z. No waveform was played for this layer.\n' ...
+                         'Check that the scan geometry has been clipped to each tile and expressed relative to its center; ' ...
+                         'planning stage tile centers alone does not split a whole-mesh trajectory.'], ...
+                        tileIdx, zIdx, cIdx, chunks(cIdx).isTravel, zWorld, ...
+                        min(segXY(:,1)), max(segXY(:,1)), min(segXY(:,2)), max(segXY(:,2)));
+                end
                 totalLength_um = totalLength_um + sum(hypot(diff(segXY(:,1)), diff(segXY(:,2))));
             end
             estimatedTime_s = (totalLength_um / rasterSpacing_um) * PDT_s + numel(chunks) * (leadS + tailS);
@@ -329,7 +348,8 @@ function startScanMapping(hWP)
                         'LeadIn_s', 0, 'TailOut_s', 0, ...
                         'AllowUnsyncedBeam', true);
                     t_scan_time = toc;
-                    fprintf(' | actual time scanned: %.3f s\n', t_scan_time);
+                    fprintf('Tile %d, Z layer %d, XY playback %d/%d: elapsed %.3f s (includes waveform setup)\n', ...
+                        tileIdx, zIdx, cIdx, numel(chunks), t_scan_time);
 
                     % Yield after every finite DAQ waveform so Pause and
                     % Cancel remain responsive within large Z layers.
@@ -652,24 +672,9 @@ function p = safeGetMaskPos(hWP)
 end
 
 function z_um = resolveTrackedStageZ(hWP)
-    z_um = NaN;
-    try
-        if isprop(hWP, 'hStage') && ~isempty(hWP.hStage)
-            pos = hWP.hStage.Position;
-            if isnumeric(pos) && numel(pos) >= 3 && isfinite(pos(3))
-                z_um = double(pos(3));
-                return;
-            end
-        end
-    catch
-    end
-    try
-        pos = hWP.hSI.hMotors.samplePosition;
-        if isnumeric(pos) && numel(pos) >= 3 && isfinite(pos(3))
-            z_um = double(pos(3));
-        end
-    catch
-    end
+    % A cached WP Z can predate ScanImage's user zero. Never fall back to it:
+    % scan targets and moveSample both use the zeroed sample coordinate frame.
+    z_um = wpGetTrackedZ(hWP);
 end
 
 function syncStageZState(hWP, z_um)

@@ -1,6 +1,9 @@
 function manifest = wpRunChannelMosaic(app,plan,phase,cancelled,progress,withinWorkflow,saveRoot)
     if nargin<6,withinWorkflow=false;end
     if nargin<7,saveRoot='';end
+    if ~isprop(app.hSI.hStackManager,'wpMosaicContinuationSupported')
+        error('WPImaging:ContinuationHook','Install the WP slow-Z continuation hook in the active ScanImage StackManager and restart MATLAB before asynchronous mosaic acquisition.');
+    end
     si=app.hSI;client=wpGetStageClient(app);client.waitForFresh(10,cancelled);client.assertReady();
     if ~strcmpi(si.acqState,'idle'),error('WPImaging:Busy','ScanImage must be idle before a mosaic.');end
     previousLock=isequal(getappdata(app.UIFigure,'WPStageScanActive'),true);
@@ -13,7 +16,7 @@ function manifest = wpRunChannelMosaic(app,plan,phase,cancelled,progress,withinW
     old=struct('zoom',si.hRoiManager.scanZoomFactor,'stack',si.hStackManager.enable, ...
         'logging',si.hChannels.loggingEnable,'path',si.hScan2D.logFilePath, ...
         'stem',si.hScan2D.logFileStem,'powers',si.hBeams.powers);
-    settings={'stackMode','stackActuator','stackDefinition','arbitraryZs','numSlices','numVolumes'};
+    settings={'stackMode','stackActuator','stackDefinition','arbitraryZs','numSlices','numVolumes','closeShutterBetweenSlices'};
     old.stackSettings=struct();
     for k=1:numel(settings),old.stackSettings.(settings{k})=si.hStackManager.(settings{k});end
     guard=onCleanup(@()restoreImaging(app,si,old,previousLock));
@@ -27,7 +30,9 @@ function manifest = wpRunChannelMosaic(app,plan,phase,cancelled,progress,withinW
     if isempty(saveRoot),ctx=wpEnsureDailyExperimentFolder('Create',true);else,ctx=struct('dayDir',saveRoot);end
     raw=fullfile(ctx.dayDir,'raw');logDir=fullfile(ctx.dayDir,'log');
     if ~isfolder(raw),mkdir(raw);end;if ~isfolder(logDir),mkdir(logDir);end
-    stem=['channel-' c.RunId '-' phase];
+    prefix='channel';
+    if isfield(c,'ImagingFilePrefix'),prefix=c.ImagingFilePrefix;end
+    stem=[prefix '-' c.RunId '-' phase];
     file=fullfile(logDir,[stem '-' char(datetime('now','Format','HHmmss-SSS')) '-mosaic.mat']);
     manifest=struct('phase',phase,'plan',mosaic,'channelA',plan.A,'channelB',plan.B, ...
         'status','running','captures',{{}},'nativeRuns',{{}},'started',datetime('now'));

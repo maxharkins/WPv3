@@ -111,9 +111,9 @@ function importFile(obj, filePath)
                     % ensure uniqueness
                     xy = unique(xy, 'rows');
         
-                    % promote to 3D using current stage Z
-                    z0  = obj.hStage.Position(3);
-                    xyz = [xy, repmat(z0, size(xy,1), 1)];
+                    % Imported geometry is centered below; its flat Z plane
+                    % is local geometry, independent of cached hardware Z.
+                    xyz = [xy, zeros(size(xy,1), 1)];
         
                     % normalize as point data
                     xyz = applyScaleRotateAndCenter(struct('raw', xyz));

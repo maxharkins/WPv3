@@ -3,6 +3,6 @@ function [stageSize] = getFOVSizeFromZoom(zoomFactor)
         zoomFactor = zoomFactor.Zoom_Factor_Spinner.Value;
     end
     
-    focalSize_um = 512/ (0.5850 * zoomFactor - 0.1017);
+    focalSize_um = zoom2microns(zoomFactor);
     stageSize = [focalSize_um, focalSize_um];    
 end

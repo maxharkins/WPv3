@@ -3,6 +3,6 @@ function [x, y] = microns2zoom(fovMicronsX, fovMicronsY)
         fovMicronsY = fovMicronsX;
     end
 
-    x = (512 ./ fovMicronsX + 0.1017) / 0.5850;
-    y = (512 ./ fovMicronsY + 0.1017) / 0.5850;
+    x = zoom2microns(1) ./ fovMicronsX;
+    y = zoom2microns(1) ./ fovMicronsY;
 end

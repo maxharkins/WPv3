@@ -31,6 +31,7 @@ classdef WPStageClient < handle
         WriteQueue = {}
         WritePending = []
         WriteStartedAt = -Inf
+        FlushingWrites = false
         JogQueue = {}
         JogId = ''
         JogDispatching = false
@@ -308,15 +309,17 @@ classdef WPStageClient < handle
             end
             obj.RequestCounter = obj.RequestCounter + 1;
             id = sprintf('%.0f',obj.RequestCounter);
-            if startsWith(operation,'MOVE ') || strcmp(operation,'STOP')
-                if startsWith(operation,'MOVE '), obj.PendingMove = id; end
-                obj.Results(id) = struct('phase','sent','detail','','service_ms',NaN,'session',obj.Session);
-            end
             try
                 if numel(obj.WriteQueue) >= 16
                     error('WPStage:WriteBacklog','Stage socket write backlog exceeded limit');
                 end
                 obj.WriteQueue{end+1}=uint8(sprintf('WP1 %s %s %s\n',obj.Session,id,operation));
+                % Enqueue before touching the results map: callbacks serviced
+                % by handle/.NET operations must not enqueue a newer ID first.
+                if startsWith(operation,'MOVE ') || strcmp(operation,'STOP')
+                    if startsWith(operation,'MOVE '), obj.PendingMove = id; end
+                    obj.Results(id) = struct('phase','sent','detail','','service_ms',NaN,'session',obj.Session);
+                end
                 obj.flushWrites();
             catch ME
                 obj.drop(ME.message); rethrow(ME);
@@ -325,7 +328,9 @@ classdef WPStageClient < handle
         function flushWrites(obj)
             % Exactly one asynchronous write at a time: IDs and bytes cannot
             % overtake each other. No MATLAB callback is used on .NET threads.
-            if isempty(obj.Stream), return; end
+            if isempty(obj.Stream)||obj.FlushingWrites, return; end
+            obj.FlushingWrites=true;
+            guard=onCleanup(@()obj.finishFlushWrites());
             if ~isempty(obj.WritePending)
                 if ~obj.WritePending.IsCompleted
                     if toc(obj.Clock)-obj.WriteStartedAt > 0.5
@@ -341,6 +346,7 @@ classdef WPStageClient < handle
             obj.WritePending=obj.Stream.BeginWrite(bytes,0,numel(bytes),[],[]);
             obj.WriteStartedAt=toc(obj.Clock);
         end
+        function finishFlushWrites(obj),obj.FlushingWrites=false;end
         function receiveState(obj, s)
             if ~strcmp(obj.Session,s.session)
                 obj.invalidatePending('Controller session changed; move outcome unknown');

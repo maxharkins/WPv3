@@ -1,6 +1,6 @@
 function record = wpExecuteChannelPlan(plan,ops,cancelled,progress)
 % Hardware-independent sequencer. Every exposure is bounded by blanking.
-    record=struct('status','running','completedSegments',0,'tile',0,'layer',0);
+    record=struct('status','running','completedSegments',0,'completedStrokes',0,'tile',0,'layer',0);
     cleanup=onCleanup(@()ops.blank());
     ops.blank();
     try
@@ -10,6 +10,22 @@ function record = wpExecuteChannelPlan(plan,ops,cancelled,progress)
             for z=1:numel(plan.Tiles(t).Z)
                 checkCancel(); ops.blank(); ops.moveZ(plan.Tiles(t).Z(z)); record.layer=z;
                 segments=plan.Tiles(t).Segments{z};
+                if isfield(plan,'BlankBetweenSegments')&&plan.BlankBetweenSegments
+                    if isfield(plan.Tiles,'StrokePaths')
+                        paths=plan.Tiles(t).StrokePaths{z};counts=plan.Tiles(t).StrokeEdges{z};
+                    else
+                        paths=arrayfun(@(si)[segments(si,1:2);segments(si,3:4)],1:size(segments,1),'UniformOutput',false);
+                        counts=ones(1,numel(paths));
+                    end
+                    for si=1:numel(paths)
+                        checkCancel();ops.blank();ops.assertXY(plan.Tiles(t).XY);
+                        ops.expose(paths{si});
+                        ops.blank();record.completedSegments=record.completedSegments+counts(si);
+                        record.completedStrokes=record.completedStrokes+1;
+                        progress(record);
+                    end
+                    continue;
+                end
                 % Play the entire layer as one continuous serpentine waveform.
                 % The convex slice keeps connectors between sweeps inside it.
                 count=size(segments,1);
@@ -22,6 +38,7 @@ function record = wpExecuteChannelPlan(plan,ops,cancelled,progress)
                 checkCancel(); ops.assertXY(plan.Tiles(t).XY);
                 ops.expose(path);
                 ops.blank(); record.completedSegments=record.completedSegments+count;
+                record.completedStrokes=record.completedStrokes+1;
                 progress(record);
             end
         end

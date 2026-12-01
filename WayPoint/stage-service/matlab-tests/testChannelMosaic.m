@@ -51,6 +51,24 @@ function testChannelMosaic(port)
         assert(size(center.captures{tile}.pageIndex,1)==4);
         assert(all(center.captures{tile}.pageIndex(:,1)==tile));
     end
+    % Standalone Designer mosaics share the same single-GRAB engine.
+    designPlan=wpBuildDesignMosaicPlan([p p+[800 400]],[10 10],1.3,.1,7,5);
+    designPlan.Config.PreserveZ=true;zMoveCount=app.hSI.hMotors.MoveCalls;
+    grabCount=app.hSI.GrabCalls;
+    design=wpRunChannelMosaic(app,designPlan,'capture',@()false,@(~)[],false,root);
+    assert(app.hSI.GrabCalls==grabCount+1&&numel(design.captures)>1);
+    assert(app.hSI.hMotors.MoveCalls==zMoveCount,'Fixed-plane mosaic commanded Z motion');
+    for tile=1:numel(design.captures)
+        assert(startsWith(design.captures{tile}.fileStem,'design-mosaic-'));
+        assert(wpDesignAcceptCapture(app,design.captures{tile},'design-mosaic')==1);
+    end
+    editor=wpOpenDesignWorkspace(app);editorGuard=onCleanup(@()delete(editor));
+    marker=findobj(editor,'Tag','DesignStageMarker');assert(all(isfinite([marker.XData marker.YData])));
+    setRegion=getappdata(editor,'SetMosaicRegion');setRegion([p-[500 500] p+[1200 900]]);
+    fit=findobj(editor,'Text','Fit');fit.ButtonPushedFcn(fit,[]);
+    exportapp(editor,fullfile(pwd,'build','design-mosaic-stage-preview.png'));
+    settings=getappdata(app.UIFigure,'WPDesignMosaicSettings');assert(isequal(settings.Region,[p-[500 500] p+[1200 900]]));
+    clear editorGuard;
     app.hSI.Fail=true;
     try wpRunChannelMosaic(app,plan,'failed',@()false,@(~)[],false,root);error('Test:Missing','No failure');
     catch ME,assert(strcmp(ME.identifier,'Test:Grab'));end

@@ -50,7 +50,14 @@ function model = calibrate_um_to_deg(zoomGrid)
     % Rearranged linear least squares: [x, x^3, -x^2.*theta] * [a1; a3; c2] = theta
     X = [x_edge_um.', (x_edge_um.').^3, -(x_edge_um.').^2 .* theta_edge.'];
     y = theta_edge.';
-    coeff = X \ y;  % [a1; a3; c2]
+    slope=theta_edge./x_edge_um;
+    if max(abs(slope-slope(1)))<=100*eps(max(abs(slope)))
+        % Inverse-zoom optical calibration gives an exactly linear map.
+        % Cubic numerator/denominator terms would be unidentifiable here.
+        coeff=[mean(slope);0;0];
+    else
+        coeff = X \ y;  % [a1; a3; c2]
+    end
 
     model.a1 = coeff(1);
     model.a3 = coeff(2);

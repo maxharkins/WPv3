@@ -14,7 +14,8 @@ function metadata = saveScanImageMetadata(app,extra,sidecar)
     metadata.stage_session=client.Latest.session;
     metadata.stage_state_sequence=client.Latest.sequence;
     metadata.zoom_factor=double(app.hSI.hRoiManager.scanZoomFactor);
-    [fx,fy]=zoom2microns(metadata.zoom_factor);metadata.fov_um=[fx fy];
+    [metadata.fov_um,geometry]=wpImagingFOV(metadata.zoom_factor);
+    if ~isempty(geometry),metadata.image_geometry_source=geometry.Source;end
     metadata.capture_utc=char(datetime('now','TimeZone','UTC','Format','yyyy-MM-dd''T''HH:mm:ss.SSSXXX'));
     try metadata.channels=app.hSI.hChannels.channelSave;catch,end
     try metadata.imaging_power_pct=app.hSI.hBeams.powers;catch,end

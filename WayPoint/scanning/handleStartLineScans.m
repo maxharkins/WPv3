@@ -62,7 +62,11 @@ function handleStartLineScans(app)
     try
         startScanMapping(app);
     catch ME
-        issue(app, sprintf('Scan failed.\n\nDetails: %s', ME.message));
+        source = '';
+        if ~isempty(ME.stack)
+            source = sprintf('\nSource: %s, line %d', ME.stack(1).name, ME.stack(1).line);
+        end
+        issue(app, sprintf('Scan stopped.\n\n%s\n\nError ID: %s%s', ME.message, ME.identifier, source));
         return;
     end
 

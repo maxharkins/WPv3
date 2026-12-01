@@ -26,6 +26,8 @@ function data = applyScaleRotateAndCenter(data)
     % ------------------------------------------------------------
     % Compute size
     % ------------------------------------------------------------
+    validateattributes(coords, {'numeric'}, {'real','finite','nonempty','ncols',3}, ...
+        mfilename, 'coordinates');
     mins = min(coords,[],1);
     maxs = max(coords,[],1);
     spans = maxs - mins;
@@ -56,6 +58,9 @@ function data = applyScaleRotateAndCenter(data)
     % Determine scale
     % ------------------------------------------------------------
     if ~isnan(targetLen) && targetLen > 0
+        if longest == 0
+            error('WPImport:ZeroExtent','Cannot scale a single location to a nonzero dimension.');
+        end
         scale = targetLen / longest;
     elseif ~isnan(manualScale) && manualScale > 0
         scale = manualScale;

@@ -1,0 +1,30 @@
+{
+  "ReferenceZoom": 1.3,
+  "FOV_um": [
+    630.8516677230769,
+    630.8516677230769
+  ],
+  "LegacyFOV_um": [
+    777.170613236187,
+    777.170613236187
+  ],
+  "PixelToStage_um_per_px": [
+    [
+      1.2319433339934527,
+      -0.00039755009507068596
+    ],
+    [
+      0.000472378313959566,
+      -1.2250334591984615
+    ]
+  ],
+  "Source": "Micrometer measurements at zoom 1, 1.3, 2, 4, 8, 16; mean zoom times FOV = 820.10716804 um, 2026-11-24. Axis orientation retained from raw tile registration.",
+  "SourceTIFF": "C:\\Users\\SCIENTIFICA\\Documents\\MaxHarkins\\WPv3\\WayPoint\\build\\hardware-trace-20261124-034648\\raw\\design-mosaic-20261124-035519-974-capture_00001.tif",
+  "FitRMS_px": 0.7759136407460131,
+  "RegistrationNote": "PixelToStage, SourceTIFF and FitRMS retain the original overlap-registration diagnostic; optical FOV now uses the micrometer inverse-zoom fit in zoom2microns.",
+  "ImageSize_px": [
+    512,
+    512
+  ],
+  "Scope": "Current microscope, normal square imaging ROI; FOV scales inversely with ScanImage zoom; no ablation calibration changed."
+}

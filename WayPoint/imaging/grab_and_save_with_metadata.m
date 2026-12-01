@@ -20,6 +20,7 @@ function out = grab_and_save_with_metadata(varargin)
 %   'Config'    : struct from configure_grab_basename (default: [])
 %   'Metadata'  : extra metadata you provide (default: struct())
 %   'TimeoutSec': timeout waiting for idle before/after grab (default: 120)
+%   'IncludeDepthMetadata': false skips all motor/depth metadata access
 %
 % Returns:
 %   out struct with fields:
@@ -33,6 +34,7 @@ function out = grab_and_save_with_metadata(varargin)
     ip.addParameter('CancelFcn',@()false,@(x)isa(x,'function_handle'));
     ip.addParameter('PositionMetadata',struct(),@isstruct);
     ip.addParameter('PageMetadataFcn',[],@(x)isempty(x)||isa(x,'function_handle'));
+    ip.addParameter('IncludeDepthMetadata',true,@(x)islogical(x)&&isscalar(x));
     ip.parse(varargin{:});
 
     hSI = ip.Results.HSI;
@@ -74,7 +76,7 @@ function out = grab_and_save_with_metadata(varargin)
             'No TIFF file found for this grab (counter %d).', counterUsed);
     end
 
-    foundMeta = collectFoundMetadata(hSI);
+    foundMeta = collectFoundMetadata(hSI,ip.Results.IncludeDepthMetadata);
     foundMeta.counter_used = counterUsed;
     foundMeta.capture_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'));
 
@@ -86,14 +88,15 @@ function out = grab_and_save_with_metadata(varargin)
     meta = mergeMetadata(meta, foundMeta);
     % Explicit position provenance overrides the unrelated SI motor cache.
     positions=ip.Results.PositionMetadata;
-    keys={'x_um','y_um','z_um','xyz_um','position_source','z_position_source','z_verified_by_readback'};
+    keys={'x_um','y_um','z_um','xyz_um','fov_um','zoom_factor','stage_session', ...
+        'stage_state_sequence','position_source','z_position_source','z_verified_by_readback'};
     for k=1:numel(keys)
         if isfield(positions,keys{k}),meta.(keys{k})=positions.(keys{k});end
     end
 
     pageIndex=zeros(0,5);
     for i = 1:numel(files)
-        index=patchTiffMetadata(files{i}, meta,ip.Results.PageMetadataFcn);
+        index=wpPatchCaptureTiffMetadata(files{i}, meta,ip.Results.PageMetadataFcn);
         if ~isempty(index),pageIndex=[pageIndex;index repmat(i,size(index,1),1)];end %#ok<AGROW>
     end
 
@@ -151,11 +154,11 @@ function files = discoverAcqFiles(saveDir, stem, counter, tStart)
     files = fullfile({d.folder}, {d.name});
 end
 
-function md = collectFoundMetadata(hSI)
+function md = collectFoundMetadata(hSI,includeDepth)
     md = struct();
     md.zoom_factor = getZoomFactor(hSI);
     md.imaging_pdt_s = getImagingPdt(hSI);
-    md.z_um = getCurrentDepthUm(hSI); % required depth metadata
+    if includeDepth,md.z_um = getCurrentDepthUm(hSI);end
     md.log_file_path = hSI.hScan2D.logFilePath;
     md.log_file_stem = hSI.hScan2D.logFileStem;
     md.save_enabled = logical(hSI.hChannels.loggingEnable);
@@ -203,63 +206,6 @@ function pdt = getImagingPdt(hSI)
     end
 end
 
-function index=patchTiffMetadata(filePath, metadata,pageMetadataFcn)
-    index=zeros(0,4);
-    marker = 'CustomMetadataJSON:';
-
-    t = Tiff(filePath, 'r+');
-    c = onCleanup(@()safeCloseTiff(t));
-
-    directoryCount=numel(imfinfo(filePath));
-    for directory=1:directoryCount
-        t.setDirectory(directory);
-        oldDesc = '';
-        try
-            oldDesc = t.getTag('ImageDescription');
-        catch
-        end
-        pageMetadata=metadata;
-        if ~isempty(pageMetadataFcn)
-            position=pageMetadataFcn(oldDesc);
-            pageMetadata=mergeMetadata(pageMetadata,position);
-            index(end+1,:)=[position.tile_index position.z_index position.frame_number directory]; %#ok<AGROW>
-        end
-        payload=jsonencode(pageMetadata);
-        newDesc = upsertMetadataBlob(oldDesc, marker, payload);
-        t.setTag('ImageDescription', newDesc);
-        t.rewriteDirectory();
-
-    end
-
-    clear c; % Cleanup closes the TIFF once.
-end
-
-function desc = upsertMetadataBlob(oldDesc, marker, payload)
-    if isempty(oldDesc)
-        oldDesc = '';
-    end
-
-    oldDesc = char(string(oldDesc));
-    idx = strfind(oldDesc, marker);
-    if isempty(idx)
-        if isempty(oldDesc)
-            desc = [marker payload];
-        else
-            desc = sprintf('%s\n%s%s', oldDesc, marker, payload);
-        end
-    else
-        desc = oldDesc(1:idx(1)-1);
-        if ~isempty(desc) && desc(end) == newline
-            desc = desc(1:end-1);
-        end
-        if isempty(desc)
-            desc = [marker payload];
-        else
-            desc = sprintf('%s\n%s%s', desc, marker, payload);
-        end
-    end
-end
-
 function md = normalizeUserMetadata(userMeta)
     if isstruct(userMeta)
         md = userMeta;
@@ -276,12 +222,5 @@ function out = mergeMetadata(a, b)
     fn = fieldnames(b);
     for i = 1:numel(fn)
         out.(fn{i}) = b.(fn{i});
-    end
-end
-
-function safeCloseTiff(t)
-    try
-        t.close();
-    catch
     end
 end

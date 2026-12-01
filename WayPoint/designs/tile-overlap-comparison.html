@@ -1,0 +1,38 @@
+<div id="wp-overlap-diagram">
+  <style>
+    #wp-overlap-diagram {color:var(--foreground);display:grid;gap:calc(var(--font-size-base)*1.5)}
+    #wp-overlap-diagram section {display:grid;gap:calc(var(--font-size-base)*.6)}
+    #wp-overlap-diagram .plane {position:relative;height:136px}
+    #wp-overlap-diagram .fov {position:absolute;height:32px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--viz-series-1) 22%,transparent)}
+    #wp-overlap-diagram .middle {background:color-mix(in srgb,var(--viz-series-1) 45%,transparent)}
+    #wp-overlap-diagram .shared {position:absolute;top:0;height:120px;background:color-mix(in srgb,var(--viz-series-2) 32%,transparent);pointer-events:none}
+    #wp-overlap-diagram .dimension {display:flex;flex-wrap:wrap;gap:calc(var(--font-size-base)*.4)}
+    #wp-overlap-diagram h3 {font-weight:500}
+  </style>
+  <div>Three neighboring FOVs along X · example FOV width: 640 µm</div>
+  <section aria-label="Current implementation">
+    <h3>Current code · input 50 µm</h3>
+    <div>Center spacing: 540 µm</div>
+    <div class="plane" role="img" aria-label="Three 640 micrometer fields at positions 0, 540, and 1080. The middle field overlaps its left neighbor by 100 micrometers and its right neighbor by 100 micrometers.">
+      <div class="shared" style="left:29.6703%;width:5.4945%"></div>
+      <div class="shared" style="left:59.3407%;width:5.4945%"></div>
+      <div class="fov" style="left:0;top:0;width:35.1648%">FOV 1</div>
+      <div class="fov middle" style="left:29.6703%;top:44px;width:35.1648%">FOV 2</div>
+      <div class="fov" style="left:59.3407%;top:88px;width:35.1648%">FOV 3</div>
+    </div>
+    <div class="dimension"><span>FOV 2 shared bands:</span><strong>100 µm left + 100 µm right</strong></div>
+  </section>
+  <section aria-label="Intended overlap interpretation">
+    <h3>Your intended overlap · input 50 µm</h3>
+    <div>Center spacing: 590 µm</div>
+    <div class="plane" role="img" aria-label="Three 640 micrometer fields at positions 0, 590, and 1180. The middle field overlaps its left neighbor by 50 micrometers and its right neighbor by 50 micrometers.">
+      <div class="shared" style="left:32.4176%;width:2.7473%"></div>
+      <div class="shared" style="left:64.8352%;width:2.7473%"></div>
+      <div class="fov" style="left:0;top:0;width:35.1648%">FOV 1</div>
+      <div class="fov middle" style="left:32.4176%;top:44px;width:35.1648%">FOV 2</div>
+      <div class="fov" style="left:64.8352%;top:88px;width:35.1648%">FOV 3</div>
+    </div>
+    <div class="dimension"><span>FOV 2 shared bands:</span><strong>50 µm left + 50 µm right</strong></div>
+  </section>
+  <div class="text-small">Shaded vertical bands = geometry exposed by both neighboring tiles. Same scale in both diagrams.</div>
+</div>

@@ -4,6 +4,7 @@ function testChannelZReference()
     app.hSI.hMotors.samplePosition=[0 0 135];
     app.hSI.hMotors.axesPosition=[0 0 14081.5];
     assert(wpGetTrackedZ(app)==135&&app.hStage.Position(3)==135);
+    assert(app.hSI.hMotors.QueryCalls==1,'Z read did not query the motor positions');
     z=wpMoveTrackedZ(app,125);
     assert(z==125&&app.hStage.Position(3)==125&&isequal(app.hSI.hMotors.LastAsync,false));
     assert(app.hSI.hMotors.axesPosition(3)==14081.5,'Axes frame was modified');
@@ -11,7 +12,7 @@ function testChannelZReference()
     motors.ReadbackDelayQueries=3;calls=motors.MoveCalls;
     assert(wpMoveTrackedZ(app,120)==120,'Delayed readback aborted the move');
     assert(motors.MoveCalls==calls+1,'Delayed readback replayed the move');
-    assert(isequal(motors.LastQueryArgs,{[false false true],true}),'Z query must force hardware refresh');
+    assert(isempty(motors.LastQueryArgs)&&motors.QueryCalls>3,'Z query must use ScanImage''s no-argument API');
     motors.ReadbackDelayQueries=Inf;calls=motors.MoveCalls;
     try
         wpMoveTrackedZ(app,115);error('Test:Expected','Persistent mismatch accepted');
@@ -22,5 +23,5 @@ function testChannelZReference()
     motors.PendingSamplePosition=[];motors.ReadbackDelayQueries=0;
     app.hSI.hMotors.samplePosition(3)=0;
     assert(wpGetTrackedZ(app)==0&&app.hStage.Position(3)==0,'New sample zero not respected');
-    disp('PASS: sample frame, forced Z refresh, delayed arrival recovery, persistent mismatch timeout, no replay');
+    disp('PASS: sample frame, no-argument Z query, delayed arrival recovery, persistent mismatch timeout, no replay');
 end

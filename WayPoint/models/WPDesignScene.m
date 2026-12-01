@@ -7,6 +7,44 @@ classdef WPDesignScene < handle
         Revision = 0
     end
     methods
+        function ensureCircleStyles(self)
+            changed=false;
+            for i=1:numel(self.Objects)
+                o=self.Objects{i};if ~strcmp(o.Kind,'circle'),continue;end
+                if ~isfield(o,'FillEnabled'),o.FillEnabled=false;changed=true;end
+                if ~isfield(o,'StrokeEnabled'),o.StrokeEnabled=true;changed=true;end
+                if ~isfield(o,'StrokeWidth_um'),o.StrokeWidth_um=0;changed=true;end
+                self.Objects{i}=o;
+            end
+            if changed,self.touch();end
+        end
+        function setCircleStyle(self,index,fill,stroke,width)
+            if ~strcmp(self.Objects{index}.Kind,'circle'),error('WPDesign:Style','Select a circle.');end
+            validateattributes(fill,{'logical'},{'scalar'});validateattributes(stroke,{'logical'},{'scalar'});
+            validateattributes(width,{'numeric'},{'scalar','real','finite','nonnegative'});
+            self.Objects{index}.FillEnabled=fill;self.Objects{index}.StrokeEnabled=stroke;
+            self.Objects{index}.StrokeWidth_um=width;self.touch();
+        end
+        function p=circleRegion(self,index)
+            o=self.Objects{index};radius=o.Diameter/2;inner=0;
+            if o.StrokeEnabled&&o.StrokeWidth_um>0
+                radius=radius+o.StrokeWidth_um/2;
+                if ~o.FillEnabled,inner=max(0,o.Diameter/2-o.StrokeWidth_um/2);end
+            end
+            theta=(0:95)'*2*pi/96;
+            xy=o.Points(1:2)+radius*[cos(theta) sin(theta)];p=polyshape(xy(:,1),xy(:,2));
+            if inner>0
+                xy=o.Points(1:2)+inner*[cos(theta) sin(theta)];p=subtract(p,polyshape(xy(:,1),xy(:,2)));
+            end
+        end
+        function index=addCircle(self,center,diameter,zrange)
+            validateattributes(center,{'numeric'},{'size',[1 2],'finite','real'});
+            validateattributes(diameter,{'numeric'},{'scalar','finite','positive','real'});
+            validateattributes(zrange,{'numeric'},{'numel',2,'finite','real'});
+            o=self.object('circle','Circle');o.ZRange=sort(zrange(:).');
+            o.Points=[center mean(o.ZRange)];o.Diameter=diameter;
+            self.Objects{end+1}=o;index=numel(self.Objects);self.touch();
+        end
         function index=addChannel(self,a,b,diameter)
             validateattributes(a,{'numeric'},{'size',[1 3],'finite','real'});
             validateattributes(b,{'numeric'},{'size',[1 3],'finite','real'});
@@ -16,11 +54,14 @@ classdef WPDesignScene < handle
             self.Objects{end+1}=o;index=numel(self.Objects);self.touch();
         end
         function index=addPolygon(self,xy,zrange,name)
-            if nargin<5,name='Polygon';end
-            validateattributes(xy,{'numeric'},{'2d','ncols',2,'finite','real'});
+            if nargin<4,name='Polygon';end
+            validateattributes(xy,{'numeric'},{'2d','ncols',2,'real'});
+            if any(isinf(xy),'all')||any(any(isnan(xy),2)&~all(isnan(xy),2))
+                error('WPDesign:Polygon','Only paired NaN ring separators are permitted.');
+            end
             validateattributes(zrange,{'numeric'},{'numel',2,'finite','real'});
             p=polyshape(xy(:,1),xy(:,2),'Simplify',true);
-            if area(p)<=0||diff(sort(zrange))<=0,error('WPDesign:Polygon','Polygon area and extrusion must be positive.');end
+            if area(p)<=0,error('WPDesign:Polygon','Polygon area must be positive.');end
             o=self.object('polygon',name);o.Polygon=p;o.ZRange=sort(zrange(:).');
             self.Objects{end+1}=o;index=numel(self.Objects);self.touch();
         end
@@ -36,7 +77,12 @@ classdef WPDesignScene < handle
             validateattributes(angle,{'numeric'},{'scalar','finite','real'});
             o=self.Objects{index};[v,~]=self.mesh(index);c=(min(v,[],1)+max(v,[],1))/2;
             r=[cosd(angle) -sind(angle);sind(angle) cosd(angle)];
-            if strcmp(o.Kind,'polygon')
+            if strcmp(o.Kind,'circle')
+                if abs(scale(1)-scale(2))>1e-9,error('WPDesign:Scale','Use equal X/Y scaling to keep a circle circular.');end
+                o.Points=o.Points+translation;o.Diameter=o.Diameter*scale(1);
+                o.StrokeWidth_um=o.StrokeWidth_um*scale(1);
+                o.ZRange=(o.ZRange-c(3))*scale(3)+c(3)+translation(3);
+            elseif strcmp(o.Kind,'polygon')
                 xy=o.Polygon.Vertices;xy=(xy-c(1:2)).*scale(1:2)*r.'+c(1:2)+translation(1:2);
                 o.Polygon=polyshape(xy(:,1),xy(:,2));
                 o.ZRange=(o.ZRange-c(3))*scale(3)+c(3)+translation(3);
@@ -56,8 +102,15 @@ classdef WPDesignScene < handle
             o=self.Objects{index};
             switch o.Kind
                 case 'mesh',v=o.Points;f=o.Faces;
-                case 'polygon'
-                    t=triangulation(o.Polygon);xy=t.Points;n=size(xy,1);
+                case {'polygon','circle'}
+                    p=o.Polygon;
+                    if strcmp(o.Kind,'circle')
+                        p=self.circleRegion(index);
+                    end
+                    t=triangulation(p);xy=t.Points;n=size(xy,1);
+                    if o.ZRange(1)==o.ZRange(2)
+                        v=[xy repmat(o.ZRange(1),n,1)];f=t.ConnectivityList;return;
+                    end
                     v=[xy repmat(o.ZRange(1),n,1);xy repmat(o.ZRange(2),n,1)];
                     f=[t.ConnectivityList(:,[3 2 1]);t.ConnectivityList+n];
                     edges=freeBoundary(t);f=[f;edges edges(:,2)+n;edges(:,1) edges(:,2)+n edges(:,1)+n];
@@ -72,6 +125,10 @@ classdef WPDesignScene < handle
         function segments=section(self,index,z)
             [v,f]=self.mesh(index);segments=zeros(0,4);tol=1e-8;
             if z<min(v(:,3))-tol||z>max(v(:,3))+tol,return;end
+            if max(v(:,3))-min(v(:,3))<=tol
+                edges=freeBoundary(triangulation(f,v));
+                segments=[v(edges(:,1),1:2) v(edges(:,2),1:2)];return;
+            end
             for k=1:size(f,1)
                 p=v(f(k,:),:);hits=zeros(0,2);
                 for e=1:3
@@ -108,12 +165,20 @@ classdef WPDesignScene < handle
             for k=1:numel(value.Objects)
                 o=value.Objects{k};
                 switch o.Kind
+                    case 'circle',tmp.addCircle(o.Points(1,1:2),o.Diameter,o.ZRange);
                     case 'channel',tmp.addChannel(o.Points(1,:),o.Points(2,:),o.Diameter);
                     case 'polygon',tmp.addPolygon(o.Polygon.Vertices,o.ZRange,o.Name);
                     case 'mesh',tmp.addMesh(o.Points,o.Faces,o.Name);
                     otherwise,error('WPDesign:Scene','Unknown object kind.');
                 end
                 tmp.Objects{end}.Name=char(o.Name);
+                if strcmp(o.Kind,'circle')
+                    fill=false;stroke=true;width=0;
+                    if isfield(o,'FillEnabled'),fill=o.FillEnabled;end
+                    if isfield(o,'StrokeEnabled'),stroke=o.StrokeEnabled;end
+                    if isfield(o,'StrokeWidth_um'),width=o.StrokeWidth_um;end
+                    tmp.setCircleStyle(numel(tmp.Objects),fill,stroke,width);
+                end
             end
             for k=1:numel(value.Tiles)
                 t=value.Tiles{k};tmp.addTile(t.Data,t.XYZ,t.FOV,t.Key);
@@ -124,7 +189,8 @@ classdef WPDesignScene < handle
     end
     methods (Static,Access=private)
         function o=object(kind,name)
-            o=struct('Kind',kind,'Name',name,'Points',[],'Faces',[],'Polygon',polyshape(),'ZRange',[],'Diameter',[]);
+            o=struct('Kind',kind,'Name',name,'Points',[],'Faces',[],'Polygon',polyshape(),'ZRange',[],'Diameter',[], ...
+                'FillEnabled',false,'StrokeEnabled',true,'StrokeWidth_um',0);
         end
     end
 end

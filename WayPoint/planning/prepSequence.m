@@ -10,7 +10,13 @@ function prepSequence(app)
     % end
     % [app, isSimilar] = getQuantFactor(app, minResDist);
 
-    tileSpacing = app.Settings.FOVSize_um - 2*app.Tile_Overlap_Edit_Field.Value*[1 1];
+    % Overlap is the shared width between neighboring FOVs, not a margin
+    % counted twice. An interior tile shares this width on each side.
+    overlap = app.Tile_Overlap_Edit_Field.Value;
+    tileSpacing = app.Settings.FOVSize_um - overlap*[1 1];
+    if ~isscalar(overlap) || ~isfinite(overlap) || overlap < 0 || any(tileSpacing <= 0)
+        error('WPScan:TileOverlap','Tile overlap must be nonnegative and smaller than the FOV. Spacing is FOV minus overlap.');
+    end
 
     % --- If nothing is active, exit
     if isempty(app.hMask.hTri.BasePoints) && isempty(app.hMask.hNodes.BasePoints)
@@ -23,9 +29,9 @@ function prepSequence(app)
     % =============================================================
     
     if app.hStacks.isMeshScan
-        geomPts = app.hMask.hTri.TransformedPoints;
+        geomPts = app.hMask.hTri.BasePoints;
     else
-        geomPts = app.hMask.hNodes.TransformedPoints;
+        geomPts = app.hMask.hNodes.BasePoints;
     end
     
 
@@ -37,7 +43,7 @@ function prepSequence(app)
         tileSpacing, ...
         'ablation');
     
-    % --- Apply mask position ONLY to stage path
+    % BasePoints are mask-local; apply the XY translation exactly once.
     maskOffsetXY = app.hMask.Position(1:2);
     
     app.aPath.Coordinates = baseStagePath + [maskOffsetXY, 0];

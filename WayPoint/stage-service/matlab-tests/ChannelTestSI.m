@@ -17,6 +17,8 @@ classdef ChannelTestSI < handle
             names={'hRoiManager','hStackManager','hFastZ','hBeams','hChannels','hScan2D','hMotors'};
             for k=1:numel(names),obj.(names{k})=ChannelTestDevice();end
             obj.hScan2D.hBeams={ChannelTestDevice()};
+            obj.hScan2D.hBeams{1}.PowerWriteGuard=@()assert(strcmp(obj.acqState,'idle'), ...
+                'Test:ReservedAO','Manual beam AO write during native acquisition');
             obj.hUserFunctions=ChannelTestUserFunctions();
         end
         function startGrab(obj)
@@ -31,23 +33,37 @@ classdef ChannelTestSI < handle
                 'ImageDescription',sprintf('NativeScanImageZoom=%g',obj.hRoiManager.scanZoomFactor));
             t=Tiff(file,'w');guard=onCleanup(@()t.close());
             obj.acqState='grab';frame=0;stack=obj.hStackManager;
+            stack.volumesDone=0;stack.slicesDone=0;
             for v=1:stack.numVolumes
                 for zi=1:stack.numSlices
-                    obj.hMotors.moveSample([NaN NaN stack.arbitraryZs(zi)],false);
+                    if ~wpMosaicContinuation('preserveZ',stack)
+                        obj.hMotors.moveSample([NaN NaN stack.arbitraryZs(zi)],false);
+                    end
+                    wpMosaicContinuation('snapshot',stack);
                     for f=1:stack.framesPerSlice
                         if frame>0,t.writeDirectory();end
                         frame=frame+1;
-                        tags.ImageDescription=sprintf('frameNumbers = %d\nNativeScanImageZoom=%g',frame,obj.hRoiManager.scanZoomFactor);
+                        tags.ImageDescription=sprintf('frameNumbers = %d\nacquisitionNumbers = %d\nNativeScanImageZoom=%g', ...
+                            f,(v-1)*stack.numSlices+zi,obj.hRoiManager.scanZoomFactor);
                         t.setTag(tags);t.write(uint16(ones(8)*(v*100+zi)));
                     end
                     stack.volumesDone=v-1;stack.slicesDone=zi;
                     if zi==stack.numSlices,stack.volumesDone=v;stack.slicesDone=0;end
                     notify(obj.hUserFunctions,'sliceDone');
                     if strcmp(obj.acqState,'idle'),error('Test:Abort','Native volume mock aborted');end
+                    if v<stack.numVolumes||zi<stack.numSlices
+                        ready=false;
+                        deferred=wpMosaicContinuation('defer',stack,@resumeSlice);
+                        while deferred&&~ready
+                            if wpMosaicContinuation('pump',stack),obj.abort();error('Test:Abort','Deferred acquisition aborted');end
+                            pause(.005);
+                        end
+                    end
                 end
             end
             obj.acqState='idle';clear guard;
             obj.hScan2D.logFileCounter=obj.hScan2D.logFileCounter+1;
+            function resumeSlice(),ready=true;end
         end
         function abort(obj),obj.acqState='idle';end
     end

@@ -1,5 +1,9 @@
 classdef ChannelTestDevice < handle
     properties
+        wpMosaicContinuationSupported=true
+        wpMosaicFixedZSupported=true
+        closeShutterBetweenSlices=false
+        PowerWriteGuard=[]
         scanZoomFactor=2
         enable=true
         samplePosition=[0 0 10]
@@ -9,6 +13,7 @@ classdef ChannelTestDevice < handle
         PendingSamplePosition=[]
         MoveCalls=0
         LastQueryArgs={}
+        QueryCalls=0
         framesPerSlice=1
         numSlices=1
         numVolumes=1
@@ -46,8 +51,9 @@ classdef ChannelTestDevice < handle
                 obj.samplePosition=target;
             end
         end
-        function position=queryPosition(obj,varargin)
-            obj.LastQueryArgs=varargin;
+        function position=queryPosition(obj)
+            obj.QueryCalls=obj.QueryCalls+1;
+            obj.LastQueryArgs={};
             if ~isempty(obj.PendingSamplePosition)
                 if obj.ReadbackDelayQueries>0
                     obj.ReadbackDelayQueries=obj.ReadbackDelayQueries-1;
@@ -58,6 +64,9 @@ classdef ChannelTestDevice < handle
             end
             position=obj.samplePosition;
         end
-        function setPowerFraction(obj,value),obj.powerFraction=value;end
+        function setPowerFraction(obj,value)
+            if ~isempty(obj.PowerWriteGuard),obj.PowerWriteGuard();end
+            obj.powerFraction=value;
+        end
     end
 end

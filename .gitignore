@@ -19,3 +19,16 @@ resources/
 # build / export junk
 output.*
 /SI-Premium_2023.0.0_(2023-08-31)_30d238cd06
+/WayPoint/build/callback-lifetime/log
+# Local acquisition output, diagnostics, and crash captures
+/WayPoint/build/
+*.log
+*.dmp
+
+# Generated design previews (keep editable sources and generators)
+/WayPoint/designs/*.png
+/WayPoint/designs/*.svg
+
+# Python caches
+__pycache__/
+*.py[cod]

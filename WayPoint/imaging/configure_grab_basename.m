@@ -15,6 +15,7 @@ function cfg = configure_grab_basename(saveDir, baseName, varargin)
 %   'HSI'            : ScanImage handle (default: evalin('base','hSI'))
 %   'UserMetadata'   : struct/string metadata you provide (default: struct())
 %   'SuffixDigits'   : suffix width (default: 4)
+%   'IncludeDepthMetadata': false skips all motor/depth metadata access
 %
 % Returns:
 %   cfg struct with fields:
@@ -26,6 +27,7 @@ function cfg = configure_grab_basename(saveDir, baseName, varargin)
     ip.addParameter('HSI', [], @(x)isempty(x) || isobject(x));
     ip.addParameter('UserMetadata', struct(), @(x)isstruct(x) || ischar(x) || (isstring(x) && isscalar(x)));
     ip.addParameter('SuffixDigits', 4, @(x)isnumeric(x) && isscalar(x) && isfinite(x) && x >= 1 && mod(x,1)==0);
+    ip.addParameter('IncludeDepthMetadata',true,@(x)islogical(x)&&isscalar(x));
     ip.parse(saveDir, baseName, varargin{:});
 
     saveDir = char(string(ip.Results.saveDir));
@@ -53,7 +55,7 @@ function cfg = configure_grab_basename(saveDir, baseName, varargin)
     hSI.hScan2D.logFilePath = saveDir;
     hSI.hScan2D.logFileStem = resolvedBase;
 
-    foundMeta = collectFoundMetadata(hSI);
+    foundMeta = collectFoundMetadata(hSI,ip.Results.IncludeDepthMetadata);
     metadata = mergeMetadata(foundMeta, normalizeUserMetadata(userMeta));
     metadata.configured_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss'));
 
@@ -104,11 +106,11 @@ function md = normalizeUserMetadata(userMeta)
     end
 end
 
-function md = collectFoundMetadata(hSI)
+function md = collectFoundMetadata(hSI,includeDepth)
     md = struct();
     md.zoom_factor = getZoomFactor(hSI);
     md.imaging_pdt_s = getImagingPdt(hSI);
-    md.current_z_um = getCurrentDepthUm(hSI);
+    if includeDepth,md.current_z_um = getCurrentDepthUm(hSI);end
     md.log_file_path = hSI.hScan2D.logFilePath;
     md.log_file_stem = hSI.hScan2D.logFileStem;
     md.log_file_counter = hSI.hScan2D.logFileCounter;

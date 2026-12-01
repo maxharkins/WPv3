@@ -2,6 +2,9 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
     if nargin<5,withinWorkflow=false;end
 % Real hardware adapter; called only by the explicit Start ablation action.
     if ~strcmpi(app.hSI.acqState,'idle'), error('WPChannel:Busy','ScanImage must be idle.'); end
+    if abs(double(app.hSI.hRoiManager.scanZoomFactor)-plan.Config.Zoom)>1e-9
+        error('WPChannel:ZoomChanged','Zoom changed since preview. Preview again before starting. No movement was issued.');
+    end
     previousLock=isequal(getappdata(app.UIFigure,'WPStageScanActive'),true);
     if previousLock && ~withinWorkflow, error('WPChannel:Busy','A WP scan is already active.'); end
     client=wpGetStageClient(app);client.waitForFresh(10,cancelled); client.assertReady();
@@ -19,7 +22,8 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
     if any(abs(allZ-zNow)>=800), error('WPChannel:ZGuard','Channel Z range exceeds the existing 800 um move guard.'); end
     ctx=wpEnsureDailyExperimentFolder('Create',true);
     logDir=fullfile(ctx.dayDir,'log'); if ~isfolder(logDir), mkdir(logDir); end
-    file=fullfile(logDir,['channel-' char(datetime('now','Format','yyyyMMdd-HHmmss-SSS')) '.mat']);
+    prefix='channel-';if isfield(plan,'BlankBetweenSegments')&&plan.BlankBetweenSegments,prefix='design-contour-';end
+    file=fullfile(logDir,[prefix char(datetime('now','Format','yyyyMMdd-HHmmss-SSS')) '.mat']);
     result=wpNewChannelRunRecord(plan);
     result.ZPositionSource='ScanImage queried zeroed samplePosition(3); WP cache synchronized';
     save(file,'result');
@@ -53,12 +57,26 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
         if ~isempty(layerZ)&&abs(wpGetTrackedZ(app)-layerZ)>.1
             blank();moveZ(layerZ);
         end
+        contour=isfield(plan,'BlankBetweenSegments')&&plan.BlankBetweenSegments;
+        lead=.002;tail=.002;
+        if contour&&~synced
+            % Software beam timing cannot blank an AO fly-to. Traverse the
+            % stroke backwards at zero power first, ending at precisely the
+            % first exposed sample of the forward stroke, before enabling it.
+            blank();
+            [~,model]=playPreexistingPathSIStyle(hx,hy,flipud(seg(:,1)),flipud(seg(:,2)),plan.Config.Dwell_s, ...
+                'Model',model,'BeamWaistDiameter_um',plan.Config.BeamWaist_um, ...
+                'OverlapFraction',plan.Config.BeamOverlap,'BeamHandle',beam,'PowerFrac',0, ...
+                'AllowUnsyncedBeam',true,'LeadIn_s',0,'TailOut_s',0,'ParkWhenDone',false,'OptimizeAO',false);
+            pause(.002); % Settle at the first exposed sample while blanked.
+            lead=0;tail=0;
+        end
         [~,model]=playPreexistingPathSIStyle(hx,hy,seg(:,1),seg(:,2),plan.Config.Dwell_s, ...
             'Model',model, ...
             'BeamWaistDiameter_um',plan.Config.BeamWaist_um, ...
             'OverlapFraction',plan.Config.BeamOverlap,'BeamHandle',beam, ...
             'PowerFrac',plan.Config.Power_pct/100,'AllowUnsyncedBeam',plan.Config.AllowUnsyncedBeam, ...
-            'LeadIn_s',0.002,'TailOut_s',0.002,'ParkWhenDone',false);
+            'LeadIn_s',lead,'TailOut_s',tail,'ParkWhenDone',false,'OptimizeAO',synced||~contour);
     end
     function report(r)
         result.progress=r; result.status=r.status; save(file,'result'); progress(r); drawnow;
