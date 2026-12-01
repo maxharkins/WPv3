@@ -1,9 +1,8 @@
 function paths = wpTileMeshRasterSegments(segs, centers, fovSize, layout, exposurePolicy, overlapWidth)
 % Clip mask-local horizontal raster segments into tile-local galvo paths.
 % segs = [xLeft y xRight y]; centers are mask-local, NOT stage/world XY.
-% Every tile scans its full FOV, including redundant exposure where adjacent
-% FOVs overlap. Hamiltonian ordering runs only
-% on the clipped strokes within this tile/layer, as in the original builder.
+% Exposure policy controls shared fill strokes. Order horizontal strokes by
+% scanline, reversing their X order on alternate rows, in O(N log N) time.
 % Ordered endpoint pairs form one continuous path; no per-stroke breaks.
 % Adaptive mode accepts arbitrary centers and assigns shared raster intervals
 % to the earliest field in route order. Legacy grid overlap is unchanged.
@@ -95,20 +94,26 @@ function paths = wpTileMeshRasterSegments(segs, centers, fovSize, layout, exposu
             end
         end
         if isempty(clipped), paths{t}=zeros(0,2); continue; end
-        mids=[(clipped(:,1)+clipped(:,3))/2,clipped(:,2)];
-        ordered=getHamiltonianPath(mids);
-        [~,order]=ismember(ordered,mids,'rows');
+        % Midpoint Hamiltonian ordering repeatedly rebuilt knnsearch indices
+        % over a shrinking set: quadratic work, repeated for every tile/Z.
+        % These are horizontal fill strokes, so direct scanline ordering
+        % preserves every exposure interval without that general point tour.
+        [~,~,row]=unique(clipped(:,2));
+        direction=1-2*(mod(row,2)==0);
+        [~,order]=sortrows([clipped(:,2),direction.*clipped(:,1),direction.*clipped(:,3)]);
         clipped=clipped(order,:);
-        p=zeros(2*size(clipped,1),2);
-        last=[];
-        for s=1:size(clipped,1)
-            ends=[clipped(s,1:2);clipped(s,3:4)]-c;
-            if ~isempty(last) && norm(last-ends(2,:))<norm(last-ends(1,:))
-                ends=flipud(ends);
-            end
-            p(2*s-1:2*s,:)=ends;
-            last=ends(2,:);
+        n=size(clipped,1); reverse=false(n,1); lastX=clipped(1,3);
+        for s=2:n
+            % Both endpoints have the same Y, so the nearest endpoint is
+            % determined by X alone; avoid two norm calls per stroke.
+            reverse(s)=lastX>(clipped(s,1)+clipped(s,3))/2;
+            if reverse(s), lastX=clipped(s,1); else, lastX=clipped(s,3); end
         end
+        x0=clipped(:,1); x1=clipped(:,3);
+        x0(reverse)=clipped(reverse,3); x1(reverse)=clipped(reverse,1);
+        p=zeros(2*n,2);
+        p(1:2:end,1)=x0-c(1); p(2:2:end,1)=x1-c(1);
+        p(1:2:end,2)=clipped(:,2)-c(2); p(2:2:end,2)=clipped(:,2)-c(2);
         paths{t}=p;
     end
 end

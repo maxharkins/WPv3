@@ -70,14 +70,20 @@ if cfg.verbose
 end
 
 %% -------------------- Slice loop --------------------
+% Gather triangles once, not once per plane, and reject inactive triangles
+% using their Z intervals before allocating/interpolating intersection data.
+triangleVertices=reshape(V(F(:),:),size(F,1),3,3);
+triangleMinZ=min(triangleVertices(:,:,3),[],2);
+triangleMaxZ=max(triangleVertices(:,:,3),[],2);
 for k = 1:nZ
     z0 = zPlanes(k);
 
     % 1) Intersect mesh with z=z0 -> segments [x1 y1 x2 y2]
-    segs = local_sliceZ_segments(F, V, z0, cfg.minSegLen);
+    active=triangleMinZ<=z0 & triangleMaxZ>z0;
+    segs = local_sliceZ_segments(triangleVertices(active,:,:), z0, cfg.minSegLen);
 
     % 2) Stitch segments into contours (cell array of Nx2)
-    contours = local_stitchSegments(segs, cfg.tolXY, cfg.closeTol, cfg.keepOpen);
+    contours = wpStitchSliceSegments(segs, cfg.tolXY, cfg.closeTol, cfg.keepOpen);
 
     % Optional limit
     if numel(contours) > cfg.maxContours
@@ -181,14 +187,9 @@ if size(F,2) ~= 3
 end
 end
 
-function segs = local_sliceZ_segments(F, V, z0, minSegLen)
+function segs = local_sliceZ_segments(Vf, z0, minSegLen)
 % Vectorized mesh-plane intersection for z=z0.
 % Returns segments as Ns x 4: [x1 y1 x2 y2]
-
-M = size(F,1);
-
-Vf = V(F(:),:);              % (3M) x 3
-Vf = reshape(Vf, M, 3, 3);   % M x 3(verts) x 3(coords)
 
 Z = Vf(:,:,3) - z0;          % signed distances (M x 3)
 S = Z > 0;
@@ -209,41 +210,8 @@ S  = S(crossTri,:);
 % Determine intersection points on crossing edges
 edges = [1 2; 2 3; 3 1];
 
-% Accumulate all intersection points (each crossing edge gives one point)
-Pxy_all = zeros(0,2);
-triId_all = zeros(0,1); % to pair points by triangle
-
-for e = 1:3
-    i = edges(e,1);
-    j = edges(e,2);
-
-    crossEdge = xor(S(:,i), S(:,j));
-    if ~any(crossEdge), continue; end
-
-    Zi = Z(crossEdge,i);
-    Zj = Z(crossEdge,j);
-    t  = Zi ./ (Zi - Zj);  % in [0,1]
-
-    Pi = Vf(crossEdge,i,:);
-    Pj = Vf(crossEdge,j,:);
-
-    P  = Pi + t .* (Pj - Pi);  % K x 1 x 3
-    P  = squeeze(P(:,1:2));    % K x 2
-
-    Pxy_all = [Pxy_all; P]; %#ok<AGROW>
-
-    % map these intersections back to "crossing triangle index"
-    triIdx = find(crossTri);
-    triIdx = triIdx(:);
-    triIdx = triIdx(sumS(crossTri) == sumS(crossTri)); %#ok<NASGU> % no-op, keep size stable
-
-    % We need triangle ids for current filtered set; easiest:
-    % Create ids for filtered triangles once outside loop (below)
-end
-
-% The above triId_all is not yet built; do it properly:
-% Recompute per-edge but track local triangle indices (1..numCrossTris)
-nCross = size(Vf,1);
+% One intersection pass. Previously a complete first pass was discarded and
+% recomputed just to attach triangle IDs.
 Pxy_all = zeros(0,2);
 triId_all = zeros(0,1);
 
@@ -280,7 +248,7 @@ end
 Pxy_sorted = Pxy_all(ord,:);
 
 % Count occurrences per tri
-[triUniq, firstIdx, ~] = unique(triSorted, 'stable');
+[~, firstIdx, ~] = unique(triSorted, 'stable');
 counts = diff([firstIdx; numel(triSorted)+1]);
 
 % Keep only triangles with exactly 2 intersection points
@@ -290,164 +258,14 @@ if ~any(keep)
     return
 end
 
-triKeep = triUniq(keep);
-% Build segments
-segs = zeros(numel(triKeep), 4);
-out = 0;
-
-cursor = 1;
-for u = 1:numel(triUniq)
-    c = counts(u);
-    if keep(u)
-        p1 = Pxy_sorted(cursor,   :);
-        p2 = Pxy_sorted(cursor+1, :);
-        out = out + 1;
-        segs(out,:) = [p1 p2];
-    end
-    cursor = cursor + c;
-end
+starts=firstIdx(keep);
+segs=[Pxy_sorted(starts,:),Pxy_sorted(starts+1,:)];
 
 % Remove tiny segments
 dx = segs(:,1) - segs(:,3);
 dy = segs(:,2) - segs(:,4);
 len = hypot(dx,dy);
 segs = segs(len > minSegLen, :);
-
-end
-
-function contours = local_stitchSegments(segs, tolXY, closeTol, keepOpen)
-% Stitch unordered segments into polylines.
-% segs: Ns x 4 [x1 y1 x2 y2]
-% Returns: cell array, each element Nx2 polyline (closed if loop)
-
-if isempty(segs)
-    contours = cell(0,1);
-    return
-end
-
-p1 = segs(:,1:2);
-p2 = segs(:,3:4);
-
-% Quantize points to tolerance grid for stable matching
-q1 = round(p1 / tolXY);
-q2 = round(p2 / tolXY);
-
-% Build integer keys for endpoints using shifted packing
-qx = [q1(:,1); q2(:,1)];
-qy = [q1(:,2); q2(:,2)];
-
-minX = min(qx); minY = min(qy);
-qxS = int64(qx - minX);
-qyS = int64(qy - minY);
-stride = uint64(max(qyS) + 1);
-
-keys = uint64(qxS) .* stride + uint64(qyS); % 2Ns keys
-
-% Endpoint index encoding:
-% endpointIdx = 1..Ns for p1, Ns+1..2Ns for p2
-Ns = size(segs,1);
-epIdx = (1:(2*Ns)).';
-
-% Build adjacency map: key -> list of endpoint indices
-adj = containers.Map('KeyType','uint64','ValueType','any');
-for i = 1:numel(keys)
-    k = keys(i);
-    if isKey(adj, k)
-        adj(k) = [adj(k); epIdx(i)];
-    else
-        adj(k) = epIdx(i);
-    end
-end
-
-used = false(Ns,1);
-contours = cell(0,1);
-
-for s = 1:Ns
-    if used(s), continue; end
-
-    % Start with segment s, direction from p1->p2
-    used(s) = true;
-    poly = [p1(s,:); p2(s,:)];
-
-    % Extend forward (at end)
-    poly = local_extend(poly, +1, s);
-
-    % Extend backward (at start)
-    poly = local_extend(poly, -1, s);
-
-    % Decide if closed
-    if hypot(poly(1,1)-poly(end,1), poly(1,2)-poly(end,2)) <= closeTol
-        % Force closure by exact equality of endpoints
-        poly(end,:) = poly(1,:);
-        contours{end+1,1} = poly; %#ok<AGROW>
-    else
-        if keepOpen
-            contours{end+1,1} = poly; %#ok<AGROW>
-        end
-    end
-end
-
-    function poly2 = local_extend(polyIn, dirSign, segStart)
-        poly2 = polyIn;
-
-        while true
-            if dirSign > 0
-                currPt = poly2(end,:);
-            else
-                currPt = poly2(1,:);
-            end
-
-            q = round(currPt / tolXY);
-            qxC = int64(q(1) - minX);
-            qyC = int64(q(2) - minY);
-            keyC = uint64(qxC) * stride + uint64(qyC);
-
-            if ~isKey(adj, keyC)
-                break
-            end
-
-            candidates = adj(keyC); % endpoint indices connected to currPt
-
-            % Choose an unused segment that connects here
-            nextSeg = 0;
-            nextEnd = 0;
-            for t = 1:numel(candidates)
-                eIdx = candidates(t);
-                if eIdx <= Ns
-                    segIdx = eIdx;
-                    endId = 1; % p1
-                else
-                    segIdx = eIdx - Ns;
-                    endId = 2; % p2
-                end
-                if used(segIdx)
-                    continue
-                end
-                nextSeg = segIdx;
-                nextEnd = endId;
-                break
-            end
-
-            if nextSeg == 0
-                break
-            end
-
-            used(nextSeg) = true;
-
-            % Append the other endpoint of nextSeg
-            if nextEnd == 1
-                otherPt = p2(nextSeg,:);
-            else
-                otherPt = p1(nextSeg,:);
-            end
-
-            if dirSign > 0
-                poly2 = [poly2; otherPt]; %#ok<AGROW>
-            else
-                poly2 = [otherPt; poly2]; %#ok<AGROW>
-            end
-        end
-    end
 
 end
 

@@ -22,6 +22,28 @@ sample endpoints or union slice polygons. Identical stroke rows across Z are
 deduplicated for coverage only; every requested Z slice is still executed.
 The separate polygon-coverage utility remains available for polygon inputs.
 
+## Planning performance
+
+Tile fill ordering uses direct scanline sorting, reversing X order on
+alternate rows, rather than rebuilding nearest-neighbor search indices for
+every stroke. This keeps the same clipped fill intervals and overlap
+ownership, while changing their visit order and connecting legs. It does not
+change the adaptive stage route or introduce a different fill pattern.
+
+Slicing gathers triangle coordinates once, filters triangles by their Z
+intervals, and calculates each edge intersection once. Contour stitching uses
+a compact integer adjacency graph with preallocated buffers; it does not
+build a containers.Map or grow a polyline one vertex at a time. Scanline
+intersections use vector operations with the existing half-open vertex rule.
+The generic point-tour function remains available for other workflows.
+
+Offline, unprofiled comparisons on the sinusoid fixture measured a
+2,000-stroke tile at 1.746 s before versus 0.0013 s after this optimization,
+and three slice planes at 1.634 s versus 0.0368 s. The complete slice output
+matched the preserved baseline exactly. Full builds measured 1.22 s for
+21 layers / 12 fields and 6.41 s for a taller 122-layer / 5-field fixture.
+These are fixture measurements, not runtime guarantees for other meshes.
+
 ## Overlap exposure
 
 Open **Design > STL ablation overlap…**:
