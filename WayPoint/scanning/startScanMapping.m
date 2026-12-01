@@ -1,4 +1,4 @@
-function startScanMapping(hWP)
+function startScanMapping(hWP,mode)
 %STARTSCANMAPPING Robust playback of precomputed scan paths across tiles + Z levels.
 % 19/02/2026 9:04
 %
@@ -9,18 +9,29 @@ function startScanMapping(hWP)
 %   - Correct scan-time e+stimate consistent with playPreexistingPath resampling
 %   - Resolves power from either hWP.Settings.Power_pct or Power_mW
 %     (with Pockels calibration) and maps to PowerFrac robustly
-%   - Z moves use moveSampleNoQuery and software-tracked stage Z (no anchoring)
+%   - Z moves use verified ScanImage zeroed-sample readback
 %   - (Optional) Finds X/Y galvo resources by name, with fallback to indices 118/119
 %   - Checks Z-level quantization (0.01 µm) and warns/rounds to nearest step
 
-    % ---- make sure isPaused and isCancelled are both false
-    hWP.isCancelled = false;
-    hWP.isPaused = false;
+    if nargin<2,mode='new';end
+    mode=validatestring(mode,{'new','resume'});
     if isequal(getappdata(hWP.UIFigure,'WPStageScanActive'),true)
         error('WPStage:ScanActive','A WP stage scan is already active.');
     end
+    checkpoint=[];
+    if strcmp(mode,'resume')
+        checkpoint=getappdata(hWP.UIFigure,'WPLineScanCheckpoint');
+        if isempty(checkpoint)||~isa(checkpoint,'WPLineScanCheckpoint')||~checkpoint.canResume()
+            error('WPScan:ResumeBlocked','No recoverable scan checkpoint is available.');
+        end
+    elseif isappdata(hWP.UIFigure,'WPLineScanCheckpoint')
+        rmappdata(hWP.UIFigure,'WPLineScanCheckpoint');
+    end
+    hWP.isCancelled = false;
+    hWP.isPaused = false;
     setappdata(hWP.UIFigure,'WPStageScanActive',true);
     stageScanGuard = onCleanup(@()releaseStageScan(hWP)); %#ok<NASGU>
+    wpUpdateLineScanResumeUI(hWP);
     setPauseButtonText(hWP, "Pause");
     syncZSliceSelectionFromUI(hWP);
     wpValidateMeshPlayback(hWP.hStacks);
@@ -28,11 +39,19 @@ function startScanMapping(hWP)
     % ---- time estimate for entire stack (your existing helper)
     figure
     [allTime_min, sliceTimes_min] = estimateScanMapTime(hWP);
-    runLog = initRunLog(hWP, allTime_min, sliceTimes_min);
+    if strcmp(mode,'resume')&&~isempty(checkpoint.RunLog)
+        runLog=checkpoint.RunLog;
+    else
+        runLog = initRunLog(hWP, allTime_min, sliceTimes_min);
+    end
     printImportAndPlanSummary(hWP, allTime_min);
 
     fprintf('Started at: %s\n', timeofday(datetime('now')));
-    fprintf('Expected end: %s\n', timeofday(datetime('now')) + minutes(allTime_min));
+    if strcmp(mode,'resume')
+        fprintf('Resuming saved progress; the estimate above is for the full plan. Completed waveforms will be skipped.\n');
+    else
+        fprintf('Expected end: %s\n', timeofday(datetime('now')) + minutes(allTime_min));
+    end
 
     try
         % ---- stack + stage
@@ -79,6 +98,21 @@ function startScanMapping(hWP)
             hWP.Power_mW_Edit_Field.Value = resolvedObj_mW;
         end
 
+        plan=wpLineScanPlanSnapshot(hWP);
+        if strcmp(mode,'resume')
+            wpPrepareLineScanResume(hWP,checkpoint,plan);
+            checkpoint.resume(plan);
+            runLog=checkpoint.RunLog;runLog.status="running";runLog.endedAt_local='';
+            runLog.events(end+1)=buildEvent('resumed',checkpoint.Tile,checkpoint.Layer, ...
+                'User requested recovery; completed waveforms will not be replayed.');
+        else
+            checkpoint=WPLineScanCheckpoint(plan);
+            setappdata(hWP.UIFigure,'WPLineScanCheckpoint',checkpoint);
+        end
+        checkpoint.saveLog(runLog);
+        beam.setPowerFraction(0);
+        beamGuard=onCleanup(@()blankLineScanBeam(beam)); %#ok<NASGU>
+
         % ---- Z constraints
         zStep_um          = 0.01;     % quantization step
         zMaxDeltaGuard   = 800;     % absolute guardrail (µm)
@@ -92,21 +126,15 @@ function startScanMapping(hWP)
         end
         syncStageZState(hWP, zTracked_um);
 
-        [zFirstTarget_um, hasFirstTarget] = findFirstExecutableZTarget(hWP, scanPaths, stack, zStep_um, hWP.Settings.ZTraversalMode, maskZOffset_um);
+        [hasFirstTarget,zFirstTarget_um] = checkpoint.next();
         if hasFirstTarget
             startupDelta = abs(zTracked_um - zFirstTarget_um);
             if startupDelta >= zMaxDeltaGuard
-                warning('WPScan:StartupZGuard', ...
+                error('WPScan:StartupZGuard', ...
                     ['Scan startup refused: Z stage move in ScanImage zeroed sample coordinates. ' ...
                      'Current Z %.2f um; first target Z %.2f um; delta %.2f um; limit < %.2f um. ' ...
                      'Check the ScanImage Z zero, mask Z offset, and planned layer Z values.'], ...
                     zTracked_um, zFirstTarget_um, startupDelta, zMaxDeltaGuard);
-                runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
-                runLog.status = "aborted_guardrail";
-                runLog.layers(end+1) = buildLayerRecord(0, 0, NaN, zFirstTarget_um, 0, NaN, 0, "z_guardrail_abort_startup", "Exceeded startup Z delta guard.", startupDelta); %#ok<AGROW>
-                runLog.endedAt_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
-                finalizeRunLog(hWP, runLog);
-                return;
             end
         end
 
@@ -114,6 +142,8 @@ function startScanMapping(hWP)
     % TILE LOOP
     % ============================================================
         for tileIdx = 1:numTiles
+
+        if ~checkpoint.tilePending(tileIdx),continue;end
 
         if waitAtSafeBoundary(hWP)
             finalizeCancelledRun(hWP, runLog);
@@ -194,10 +224,14 @@ function startScanMapping(hWP)
         end
         tilePaths = tilePaths(order);
         tileMeta = tileMeta(order);
+        originalLayers=selected(order);
         % ========================================================
         % Z LOOP
         % ========================================================
             for zIdx = 1:numel(zLevels)
+            originalLayer=originalLayers(zIdx);
+            if checkpoint.Finished{tileIdx}(originalLayer),continue;end
+            checkpoint.select(tileIdx,originalLayer);
             if waitAtSafeBoundary(hWP)
                 finalizeCancelledRun(hWP, runLog);
                 return;
@@ -207,6 +241,7 @@ function startScanMapping(hWP)
             if isempty(tilePaths{zIdx})
                 runLog.counts.layersSkipped = runLog.counts.layersSkipped + 1;
                 runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLevels(zIdx), NaN, 0, NaN, 0, "empty_path", ""); %#ok<AGROW>
+                checkpoint.finishLayer(tileIdx,originalLayer);
                 continue;
             end
 
@@ -218,17 +253,11 @@ function startScanMapping(hWP)
             
             % ---- guardrail
             if zDelta >= zMaxDeltaGuard
-                warning('WPScan:LayerZGuard', ...
+                error('WPScan:LayerZGuard', ...
                     ['Z stage move refused at tile %d, layer %d (ScanImage zeroed sample frame). ' ...
                      'Current Z %.2f um; target Z %.2f um = local layer %.2f + mask offset %.2f um; ' ...
                      'delta %.2f um; limit < %.2f um.'], ...
                     tileIdx, zIdx, zTracked_um, zWorld, zLocal, maskZOffset_um, zDelta, zMaxDeltaGuard);
-                runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
-                runLog.status = "aborted_guardrail";
-                runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, 0, NaN, 0, "z_guardrail_abort", "Exceeded Z delta guard.", zDelta); %#ok<AGROW>
-                runLog.endedAt_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
-                finalizeRunLog(hWP, runLog);
-                return;
             end
 
             % ---- move Z
@@ -236,13 +265,14 @@ function startScanMapping(hWP)
             moveStart = string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
             tic
             try
-                hWP.hSI.hMotors.moveSample([NaN, NaN, zWorld], true);
+                zTracked_um=wpMoveTrackedZ(hWP,zWorld);
             catch ME
                 warning('Z move failed (Tile %d Z %d): %s', tileIdx, zIdx, ME.message);
                 moveErr = string(ME.message);
                 runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
                 runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, 0, NaN, 0, "z_move_failed", moveErr, zDelta, moveStart, string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'))); %#ok<AGROW>
-                continue;
+                err=MException('WPStage:ZMoveFailed','Z move failed before exposure at tile %d, layer %d: %s',tileIdx,zIdx,ME.message);
+                throw(addCause(err,ME));
             end
             moveElapsed = toc;
             zTracked_um = zWorld;
@@ -261,6 +291,7 @@ function startScanMapping(hWP)
                 fprintf('Tile %d Z %d: path too short, skipping.\n', tileIdx, zIdx);
                 runLog.counts.layersSkipped = runLog.counts.layersSkipped + 1;
                 runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, size(rawPath,1), NaN, 0, "path_too_short", "No playable scan segments were found.", zDelta); %#ok<AGROW>
+                checkpoint.finishLayer(tileIdx,originalLayer);
                 continue;
             end
 
@@ -308,64 +339,19 @@ function startScanMapping(hWP)
             errMsg = moveErr;
             cancelledDuringLayer = false;
             try
-                %fprintf("Num chunk: %d\n",numel(chunks))
-                for cIdx = 1:numel(chunks)
-                    if waitAtSafeBoundary(hWP)
-                        cancelledDuringLayer = true;
-                        break;
-                    end
-
-                    segXY = chunks(cIdx).xy + [-55 16];
-                    if size(segXY,1) < 2
-                        continue;
-                    end
-
-                    if chunks(cIdx).isTravel
-                        pfChunk = 0;
-                    else
-                        pfChunk = Pf;
-                    end
-
-                    % playPreexistingPath(hX, hY, segXY(:,1), segXY(:,2), PDT_s, ...
-                    %     'BeamWaistDiameter_um', beamWaistDiameter_um, ...
-                    %     'BeamHandle', beam, ...
-                    %     'PowerFrac', pfChunk, ...
-                    %     'StartHold_s', leadS, ...
-                    %     'EndHold_s', tailS, ...
-                    %     'ParkWhenDone', false);
-                    segXY = flipud(segXY);
-                    wpAssertStageAt(hWP,stagePath(tileIdx,1:2));
-                    tic
-                    playPreexistingPathSIStyle( ...
-                         hX, hY, ...
-                         segXY(:,1), segXY(:,2), ...
-                         PDT_s, ...
-                        'BeamWaistDiameter_um', beamWaistDiameter_um, ...
-                        'BeamHandle', beam, ...
-                        'PowerFrac', pfChunk, ...
-                        'BlankSharpTurns', true, ...
-                        'TurnBlank_s', 0.02e-3, ...
-                        'LeadIn_s', 0, 'TailOut_s', 0, ...
-                        'AllowUnsyncedBeam', true);
-                    t_scan_time = toc;
-                    fprintf('Tile %d, Z layer %d, XY playback %d/%d: elapsed %.3f s (includes waveform setup)\n', ...
-                        tileIdx, zIdx, cIdx, numel(chunks), t_scan_time);
-
-                    % Yield after every finite DAQ waveform so Pause and
-                    % Cancel remain responsive within large Z layers.
-                    drawnow;
-                end
+                ops=struct('cancelled',@()waitAtSafeBoundary(hWP), ...
+                    'checkPosition',@()wpAssertStageAt(hWP,stagePath(tileIdx,1:2)), ...
+                    'play',@(chunk)wpPlayLineScanChunk(chunk,hX,hY,PDT_s,beamWaistDiameter_um,beam,Pf), ...
+                    'after',@(idx,elapsed)reportLineScanChunk(tileIdx,zIdx,idx,numel(chunks),elapsed));
+                cancelledDuringLayer=wpExecuteLineScanChunks(checkpoint,tileIdx,originalLayer,chunks,ops);
             catch ME
-                if startsWith(ME.identifier,'WPStage:')
-                    rethrow(ME);
-                end
                 fprintf('\n')
                 warning('Scan failed (Tile %d Z %d): %s', tileIdx, zIdx, ME.message);
                 status = "scan_failed";
                 errMsg = string(ME.message);
                 runLog.counts.layersFailed = runLog.counts.layersFailed + 1;
                 runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, size(rawPath,1), totalLength_um, estimatedTime_s, status, errMsg, zDelta, scanStart, string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS')), moveElapsed); %#ok<AGROW>
-                continue;
+                rethrow(ME); % Preserve checkpoint; never silently skip a failed exposure.
             end
             if cancelledDuringLayer
                 scanEnd = string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
@@ -378,6 +364,8 @@ function startScanMapping(hWP)
             scanEnd = string(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
             runLog.counts.layersCompleted = runLog.counts.layersCompleted + 1;
             runLog.layers(end+1) = buildLayerRecord(tileIdx, zIdx, zLocal, zWorld, size(rawPath,1), totalLength_um, estimatedTime_s, status, errMsg, zDelta, scanStart, scanEnd, moveElapsed); %#ok<AGROW>
+            checkpoint.finishLayer(tileIdx,originalLayer);
+            checkpoint.saveLog(runLog);
             
             if waitAtSafeBoundary(hWP)
                 finalizeCancelledRun(hWP, runLog);
@@ -392,12 +380,20 @@ function startScanMapping(hWP)
             end
         end % Double counting tranlated positions with .txt files (at least known for scanpaths on Feb 22, 2026)
         runLog.status = "completed";
+        checkpoint.complete();
+        runLog.resumeCheckpoint=checkpoint.summary();
         runLog.endedAt_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
+        checkpoint.saveLog(runLog);
         finalizeRunLog(hWP, runLog);
     catch ME
+        if ~isempty(checkpoint)
+            checkpoint.fail(ME);
+            runLog.resumeCheckpoint=checkpoint.summary();
+        end
         runLog.status = "error";
         runLog.events(end+1) = buildEvent('fatal_error', 0, 0, ME.message); %#ok<AGROW>
         runLog.endedAt_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
+        if ~isempty(checkpoint),checkpoint.saveLog(runLog);end
         finalizeRunLog(hWP, runLog);
         rethrow(ME);
     end
@@ -406,64 +402,22 @@ end
 
 function releaseStageScan(app)
     if isvalid(app) && isgraphics(app.UIFigure)
+        cp=getappdata(app.UIFigure,'WPLineScanCheckpoint');
+        if ~isempty(cp)&&isa(cp,'WPLineScanCheckpoint')&&strcmp(cp.Status,'running')
+            cp.cancel(); % Includes Ctrl-C that bypassed the ordinary catch.
+        end
         setappdata(app.UIFigure,'WPStageScanActive',false);
+        wpUpdateLineScanResumeUI(app);
     end
 end
 
-% -------------------------------------------------------------------------
-function [zWorld, tf] = findFirstExecutableZTarget(hWP, scanPaths, stack, zStep_um, zTraversalMode, maskZOffset_um)
-    zWorld = NaN;
-    tf = false;
+function blankLineScanBeam(beam)
+    try,beam.setPowerFraction(0);catch,end
+end
 
-    for tileIdx = 1:numel(scanPaths)
-        tilePaths = scanPaths{tileIdx};
-        if isempty(tilePaths)
-            continue;
-        end
-        if isrow(tilePaths), tilePaths = tilePaths.'; end
-
-        if ~isprop(stack, 'ArbitraryZs') || tileIdx > numel(stack.ArbitraryZs) || isempty(stack.ArbitraryZs{tileIdx})
-            continue;
-        end
-        zLevels = stack.ArbitraryZs{tileIdx}(:);
-        if isempty(zLevels)
-            continue;
-        end
-
-        zLevels = round(zLevels / zStep_um) * zStep_um;
-        n = min(numel(tilePaths), numel(zLevels));
-        if n == 0
-            continue;
-        end
-        tilePaths = tilePaths(1:n);
-        zLevels = zLevels(1:n);
-
-        selected = getSelectedZSliceIndices(hWP, zLevels);
-        tilePaths = tilePaths(selected);
-        zLevels = zLevels(selected);
-        if isempty(zLevels)
-            continue;
-        end
-
-        switch zTraversalMode
-            case "ascending"
-                [zLevels, order] = sort(zLevels, 'ascend');
-            case "descending"
-                [zLevels, order] = sort(zLevels, 'descend');
-            otherwise
-                error('Invalid ZTraversalMode.');
-        end
-        tilePaths = tilePaths(order);
-
-        firstIdx = find(cellfun(@(p) ~isempty(p) && size(p,1) >= 2, tilePaths), 1, 'first');
-        if isempty(firstIdx)
-            continue;
-        end
-
-        zWorld = zLevels(firstIdx) + maskZOffset_um;
-        tf = true;
-        return;
-    end
+function reportLineScanChunk(tile,z,c,n,elapsed)
+    fprintf('Tile %d, Z layer %d, XY playback %d/%d: elapsed %.3f s (includes waveform setup)\n',tile,z,c,n,elapsed);
+    drawnow;
 end
 
 % -------------------------------------------------------------------------
@@ -560,6 +514,10 @@ function finalizeCancelledRun(hWP, runLog)
     runLog.events(end+1) = buildEvent('cancelled_by_user', 0, 0, ...
         'Cancellation honored at a safe playback boundary.');
     runLog.endedAt_local = char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
+    cp=getappdata(hWP.UIFigure,'WPLineScanCheckpoint');
+    if ~isempty(cp)&&isa(cp,'WPLineScanCheckpoint')
+        cp.cancel();runLog.resumeCheckpoint=cp.summary();cp.saveLog(runLog);
+    end
     finalizeRunLog(hWP, runLog);
 end
 

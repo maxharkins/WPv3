@@ -60,6 +60,7 @@ function initializeApp(hWP)
     hWP.Settings.ZSliceSelection = struct( ...
         'Enabled', false, 'FirstIndex', 1, 'LastIndex', Inf);
     setupZSliceSelectionUI(hWP);
+    setupLineScanResumeUI(hWP);
 
 
     hWP.slices = struct( ...

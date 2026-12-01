@@ -16,6 +16,10 @@ function handlePlanScanPaths(app)
     end
 
     % ---- Run prep ----
+    if isappdata(app.UIFigure,'WPLineScanCheckpoint')
+        rmappdata(app.UIFigure,'WPLineScanCheckpoint');
+        wpUpdateLineScanResumeUI(app);
+    end
     try
         app.hStacks = app.hStacks.getScanPaths(app);
     catch ME

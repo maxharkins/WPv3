@@ -1,8 +1,10 @@
-function handleStartLineScans(app)
+function handleStartLineScans(app,mode)
 % handleStartLineScans
 % Gatekeeper for "Start Line Scans" button.
 % Verifies scan readiness and starts scanning.
 % Does NOT run prep automatically; "Prep Galvo Paths" is the only prep path.
+    if nargin<2,mode='new';end
+    setupLineScanResumeUI(app);
 
     % ---- Basic hardware guardrails ----
     if ~isprop(app, 'hSI') || isempty(app.hSI)
@@ -60,13 +62,19 @@ function handleStartLineScans(app)
 
     % ---- Start scan ----
     try
-        startScanMapping(app);
+        startScanMapping(app,mode);
     catch ME
         source = '';
         if ~isempty(ME.stack)
             source = sprintf('\nSource: %s, line %d', ME.stack(1).name, ME.stack(1).line);
         end
-        issue(app, sprintf('Scan stopped.\n\n%s\n\nError ID: %s%s', ME.message, ME.identifier, source));
+        cp=getappdata(app.UIFigure,'WPLineScanCheckpoint');
+        hint='';
+        if ~isempty(cp)&&isa(cp,'WPLineScanCheckpoint')&&cp.canResume()
+            hint='\n\nUse Resume scan to re-confirm position and continue without repeating completed exposures.';
+        end
+        wpUpdateLineScanResumeUI(app);
+        issue(app, sprintf(['Scan stopped.\n\n%s\n\nError ID: %s%s' hint], ME.message, ME.identifier, source));
         return;
     end
 

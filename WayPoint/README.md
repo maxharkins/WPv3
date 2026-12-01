@@ -45,6 +45,7 @@ Simulator-dependent service tests and build instructions are described in
 
 - [Design workspace and contour planning](planning/DESIGN_WORKSPACE.md)
 - [Adaptive STL stage coverage and overlap exposure](planning/ADAPTIVE_STAGE_COVERAGE.md)
+- [Resume interrupted line scans](scanning/SCAN_RECOVERY.md)
 - [Micrometer FOV calibration](calibration/MICROMETER_FOV.md)
 - [Stage/image calibration](calibration/STAGE_IMAGE_CALIBRATION.md)
 - [Z actuator integration](movement/zfast/README.md)
