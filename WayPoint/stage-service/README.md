@@ -194,6 +194,14 @@ This test preserves the original benchmark bounds around (8597,-2412) um.
 Logs go to `stage-service/logs`. The earlier hardware-only PowerShell benchmark
 is retained under `tools/proscan`; do not run it while the service owns COM5.
 
+The ablation playback position guard compares XY readback with the requested
+tile rounded to the reported controller resolution, using the same coordinate
+serialization and rounding as the MOVE service. Its per-axis tolerance remains
+2 um. Planned stage centers and tile-local beam coordinates are not rewritten.
+A position error reports planned, rounded, and reported coordinates plus the
+per-axis difference; matching the service target alone does not authorize a
+different planned tile. The guard also rejects nonfinite readback.
+
 State metrics include serial reply duration, move acknowledgment duration,
 accepted-to-dispatch delay, position sampling interval, and move-to-completion
 duration including settling. Event timestamps plus a client's receive clock
