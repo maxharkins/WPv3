@@ -29,6 +29,7 @@ function handlePlanScanPaths(app)
         return;
     end
 
+    refreshPlot(app); % Show final adaptive centers, not the provisional grid.
     refreshZSliceSelectionUI(app, false);
 
     disp('Prepped ScanPaths.');

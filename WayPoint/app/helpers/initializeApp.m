@@ -10,6 +10,7 @@ function initializeApp(hWP)
     hWP.Settings.ZoomFactor             = hWP.Zoom_Factor_Spinner.Value;
     hWP.Settings.FOVSize_um             = zoom2microns(hWP.Settings.ZoomFactor);
     hWP.Settings.TileOverlap_um         = hWP.Tile_Overlap_Edit_Field.Value;
+    hWP.Settings.MeshOverlapExposure    = 'configured';
     if isprop(hWP, 'Power_Pct_Edit_Field')
         hWP.Settings.Power_pct = hWP.Power_Pct_Edit_Field.Value;
     elseif isprop(hWP, 'Power_Edit_Field')
@@ -81,6 +82,8 @@ function initializeApp(hWP)
     designMenu=uimenu(hWP.UIFigure,'Text','Design');
     uimenu(designMenu,'Text','Design workspace…', ...
         'MenuSelectedFcn',@(~,~)wpOpenDesignWorkspace(hWP));
+    uimenu(designMenu,'Text','STL ablation overlap…', ...
+        'MenuSelectedFcn',@(~,~)wpOpenMeshExposureSettings(hWP));
     if isprop(hWP,'Extrusion_Grid_2')
         channelButton=uibutton(hWP.Extrusion_Grid_2,'Text','Two-point channel ablation...', ...
             'ButtonPushedFcn',@(~,~)wpOpenChannelPlanner(hWP));

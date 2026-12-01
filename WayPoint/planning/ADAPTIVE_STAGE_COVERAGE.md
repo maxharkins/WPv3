@@ -1,0 +1,75 @@
+# Adaptive STL ablation stage coverage
+
+STL ablation uses geometric set cover to select fields and an open route to
+visit them. Image mosaics retain their rectangular grid and acquisition order.
+TXT/node imports, G-code, and channel plans retain their existing planners.
+
+## Planning
+
+Click **Plan ScanPaths** after importing the STL and choosing zoom, overlap,
+beam waist, and Z spacing. All generated slices contribute to the coverage
+region. The planner selects candidate fields, removes redundant fields,
+checks polygon coverage, and improves stage travel order. XY stage coordinates
+are in world space; beam paths remain relative to each field center.
+
+The algorithm uses greedy marginal polygon coverage followed by redundancy
+removal, nearest-neighbor ordering, and bounded 2-opt. It does not guarantee
+the global minimum number of fields or minimum route. Route cost currently
+uses distance rather than measured stage acceleration or settling time.
+Coverage verification uses numerical polygon-area tolerance.
+
+## Overlap exposure
+
+Open **Design > STL ablation overlap…**:
+
+- **Repeat only the configured overlap width** (default): zero Tile Overlap
+  assigns shared fill strokes to one field. Positive Tile Overlap permits
+  repeated fill only along the requested seam width in microns.
+- **Expose each region once**: shared fill strokes have one owner even when
+  positive overlap is requested for field coverage.
+
+Adaptive FOV footprints can intersect by more than the requested overlap.
+Exposure ownership is partitioned separately so that incidental intersection
+does not automatically cause repeated fill. At positive configured overlap,
+the planner partitions conservative coverage cores, expands each ownership
+region by half the requested width, and clips it to the physical FOV.
+Rectangle fragments are merged per scanline to avoid repeats inside a tile.
+
+Applying a different policy invalidates prepared STL paths. Click **Plan
+ScanPaths** again before scanning. This is a session setting:
+
+```matlab
+wpSetMeshOverlapExposure(hWP,'once');       % Always single ownership
+wpSetMeshOverlapExposure(hWP,'configured'); % Honor explicit overlap width
+```
+
+This controls tile fill-stroke ownership. Existing continuous connecting legs
+and the beam's finite optical footprint are unchanged; it does not establish
+uniform physical dose or blank travel between strokes. Boundary endpoints may
+coincide where continuous strokes meet; positive-length raster intervals are
+not repeated at zero overlap. Existing independent-contour fill semantics,
+including their treatment of holes, are retained.
+
+For the previous rectangular STL stage layout, set
+`hWP.Settings.MeshStagePlanner = 'grid'` and replan. The exposure setting still
+applies. Reset it to `'adaptive'` to restore adaptive coverage.
+
+## Validation and fixture
+
+`wpRunOfflineRegression` includes adaptive coverage and overlap policy tests.
+They use synthetic geometry and fake devices, including thin/branched shapes,
+disconnected regions, polygon holes in the standalone coverage solver,
+translated multi-Z STL integration, sparse fields, single ownership, and
+horizontal/vertical configured seams. Mosaics are checked separately.
+
+For a visual comparison using the sinusoid fixture, from the WayPoint folder:
+
+```powershell
+node designs/sinusoid-strip.cjs
+```
+
+Then, with source and test folders on the MATLAB path, run
+`runAdaptiveStageReview`. The image is written to ignored
+`build/adaptive-stage-preview.png`. At zoom 5, zero overlap, beam waist 0.8 um,
+and Z spacing 100 um, the fixture used 12 adaptive stops instead of 20 grid
+stops, with zero uncovered polygon area. Hardware execution is unverified.

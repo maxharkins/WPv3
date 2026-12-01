@@ -61,7 +61,7 @@ function testMeshTileClipping()
     f=[1 3 2;1 4 3;5 6 7;5 7 8;1 2 6;1 6 5; ...
        2 3 7;2 7 6;3 4 8;3 8 7;4 1 5;4 5 8];
     app=struct();
-    app.Settings=struct('FOVSize_um',640,'BeamWaistDiameter_um',20,'QuantFactorZ_um',10);
+    app.Settings=struct('FOVSize_um',640,'BeamWaistDiameter_um',20,'QuantFactorZ_um',10,'MeshStagePlanner','grid','MeshOverlapExposure','once');
     app.hMask=struct('Position',[offset 0],'hTri',struct('BasePoints',v,'ConnectivityList',f));
     stack=Stacks(); stack.isMeshScan=true; stack.StagePath=[world zeros(3,1)];
     stack.MeshEdgeLayers=struct('z',0);
