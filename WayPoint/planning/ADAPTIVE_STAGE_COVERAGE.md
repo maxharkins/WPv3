@@ -7,16 +7,20 @@ TXT/node imports, G-code, and channel plans retain their existing planners.
 ## Planning
 
 Click **Plan ScanPaths** after importing the STL and choosing zoom, overlap,
-beam waist, and Z spacing. All generated slices contribute to the coverage
-region. The planner selects candidate fields, removes redundant fields,
-checks polygon coverage, and improves stage travel order. XY stage coordinates
+beam waist, and Z spacing. All generated slices contribute their planned fill
+strokes to coverage. The planner selects candidate fields, removes redundant
+fields, checks full-stroke coverage, and improves stage travel order. XY stage coordinates
 are in world space; beam paths remain relative to each field center.
 
-The algorithm uses greedy marginal polygon coverage followed by redundancy
+The STL algorithm uses greedy marginal stroke-length coverage followed by redundancy
 removal, nearest-neighbor ordering, and bounded 2-opt. It does not guarantee
 the global minimum number of fields or minimum route. Route cost currently
 uses distance rather than measured stage acceleration or settling time.
-Coverage verification uses numerical polygon-area tolerance.
+Coverage verification subtracts field intervals from every complete horizontal
+stroke, with the same 1e-9 um zero-length tolerance as the clipper. It does not
+sample endpoints or union slice polygons. Identical stroke rows across Z are
+deduplicated for coverage only; every requested Z slice is still executed.
+The separate polygon-coverage utility remains available for polygon inputs.
 
 ## Overlap exposure
 
@@ -72,4 +76,6 @@ Then, with source and test folders on the MATLAB path, run
 `runAdaptiveStageReview`. The image is written to ignored
 `build/adaptive-stage-preview.png`. At zoom 5, zero overlap, beam waist 0.8 um,
 and Z spacing 100 um, the fixture used 12 adaptive stops instead of 20 grid
-stops, with zero uncovered polygon area. Hardware execution is unverified.
+stops, with zero uncovered stroke length. The interval-based implementation
+completed that fixture build in 1.74 seconds in an offline run. Hardware
+execution is unverified.

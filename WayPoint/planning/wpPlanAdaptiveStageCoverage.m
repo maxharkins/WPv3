@@ -61,7 +61,7 @@ function [centers, info] = wpPlanAdaptiveStageCoverage(region, fov, overlap, sta
     gap=area(subtract(region,covered));
     if gap>tol, error('WPScan:CoverageGap','Uncovered slice area: %.12g um^2.',gap); end
     centers=candidates(chosen,:);
-    [centers,initialLength]=orderRoute(centers,startXY);
+    [centers,initialLength]=wpOrderStageRoute(centers,startXY);
     info.tileCount=size(centers,1); info.uncoveredArea_um2=gap;
     info.routeLength_um=routeLength(centers,startXY);
     info.initialRouteLength_um=initialLength;
@@ -94,33 +94,6 @@ function ids=prune(ids,boxes,region,tol)
             if area(remaining)<=tol, break; end
         end
         if area(remaining)<=tol, ids(j)=[]; end
-    end
-end
-
-function [p,initialLength]=orderRoute(p,startXY)
-    % Open path: do not charge a fictitious return to the starting position.
-    n=size(p,1); pool=p; p=zeros(n,2); prev=startXY;
-    for i=1:n
-        [~,k]=min(sum((pool-prev).^2,2));
-        p(i,:)=pool(k,:); prev=p(i,:); pool(k,:)=[];
-    end
-    initialLength=routeLength(p,startXY);
-    for pass=1:5
-        changed=false;
-        for i=1:n-1
-            if i==1, a=startXY; else, a=p(i-1,:); end
-            for j=i+1:n
-                old=norm(a-p(i,:)); new=norm(a-p(j,:));
-                if j<n
-                    old=old+norm(p(j,:)-p(j+1,:));
-                    new=new+norm(p(i,:)-p(j+1,:));
-                end
-                if new<old-1e-9
-                    p(i:j,:)=flipud(p(i:j,:)); changed=true;
-                end
-            end
-        end
-        if ~changed, break; end
     end
 end
 

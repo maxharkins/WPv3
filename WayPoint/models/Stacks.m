@@ -210,21 +210,8 @@ classdef Stacks < handle & matlab.mixin.SetGet
                 % ======================================================
                 % STL / Mesh workflow
                 % ======================================================
-                if isempty(obj.MeshEdgeLayers)
-                    T = triangulation(app.hMask.hTri.ConnectivityList, app.hMask.hTri.BasePoints); 
-                    % ------------------------------------------------------------
-                    % Build layered scan paths directly
-                    % ------------------------------------------------------------
-                    cfg = struct();
-                    rasterSpacing_um = wpRasterSpacingFromBeamWaist(app.Settings.BeamWaistDiameter_um);
-                    cfg.xySpacing = rasterSpacing_um;                   % µm
-                    cfg.zStep     = app.Settings.QuantFactorZ_um;       % µm
-                    cfg.verbose   = true;
-                
-                    layers = sliceTriangulationToScanPaths(T, cfg);
-                    obj.MeshEdgeLayers = layers;
-                end
-
+                % The builder slices current geometry/settings exactly once;
+                % do not pre-slice an empty stack only to immediately redo it.
                 tic
                 obj = obj.buildScanPathsFromMeshLayers(app); % slice it!!
                 toc
