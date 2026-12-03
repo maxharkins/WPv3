@@ -1,5 +1,80 @@
 # Z-Fast API for WPv3 / ScanImage
 
+## Optional WayPoint Scientifica driver for ScanImage 2023
+
+`waypointz.Scientifica` runs `wpZWorker.ps1` as a child of the ScanImage MATLAB
+session. Its redirected pipes carry move requests, position readback and results.
+Closing ScanImage or losing the parent pipe stops active motion before closing
+the port, when the controller is reachable. Existing ScanImage motor calls still
+use sample-space transforms and ScanImage limits above the adapter. The worker
+also checks the controller's limit switches and a separately configured envelope
+in raw controller steps. It keeps the controller's configured speed and acceleration.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Connecting
+    Connecting --> Ready: Identity, idle, limits and position verified
+    Ready --> Checking: Move ID and absolute Z received
+    Checking --> Moving: Envelope and controller checks pass
+    Checking --> Fault: Rejected or controller state unknown
+    Moving --> Verifying: Controller idle
+    Verifying --> Moving: Target still unconfirmed
+    Verifying --> Ready: Fresh idle at target after settling
+    Moving --> Stopping: Stop or session closes
+    Verifying --> Stopping: Stop or session closes
+    Stopping --> Ready: Operator stop confirmed
+    Stopping --> Offline: Session closed
+    Moving --> Fault: Timeout, limit fault or serial error
+    Verifying --> Fault: Timeout, limit fault or serial error
+    Stopping --> Fault: Stop unconfirmed
+    Fault --> Connecting: Explicit reinitialization
+```
+
+Only a successful result for the submitted move ID releases a blocking move.
+An idle report at the original Z does not release a nonzero move. The serial
+worker attempts Stop on an uncertain outcome and never retries `ABS` automatically.
+Controller position readback and optical settling need separate validation.
+
+### Offline verification
+
+Run `testZWorker.ps1` in PowerShell from this folder. In a separate MATLAB
+session, add this folder to the path and run `testScanImageZAdapter(scanImageRoot)`
+with the local ScanImage 2023 installation directory. Both use
+`wpZWorker.simulator.json` and avoid opening COM8.
+
+### Instrument commissioning
+
+Keep the production MDF intact. In a separate ScanImage installation copy,
+run `installScanImageZGuard.ps1 -ScanImageRoot <copy>` and restart MATLAB.
+The guard adds two conditional rethrows for this adapter in `Motors.moveAxes`
+so a failed driver move unwinds the native stack transition before exposure.
+The installer saves the original `Motors.m` alongside the edited copy.
+Hardware mode requires this guard.
+
+Use a separate MDF copy to test the driver. Add `movement/zfast` to MATLAB's
+path **before** ScanImage starts. In the MDF copy, replace the complete
+`dabs.scientifica.Motion2 (Z Motor)` section with the single heading
+`%% waypointz.Scientifica (Z Motor)`. Retain the original `motorXYZ`,
+`motorAxisXYZ`, and `scaleXYZ` entries, including axis 3 and scale −1.
+Select the original MDF and original ScanImage installation for stock operation.
+
+Set `WAYPOINT_Z_CONFIG` in MATLAB to the absolute path to a local JSON file.
+Use `mode` set to `hardware`, `port` set to `COM8`, and `version` set to the
+exact independently verified 3.x controller `VER` reply. Set integer
+`minSteps`, `maxSteps`, `maxMoveSteps` and `settleMs` from the rig's commissioned
+travel envelope, safe step size and measured optical settling. The simulator
+values are synthetic. Confirm the controller's coordinate origin, sign, 100
+steps/µm, and protocol replies on this installed firmware. Physical joystick
+motion and controller zeroing must be excluded while making software moves.
+
+With adequate objective clearance, verify Stop and fault handling with a
+stationary target before running a specimen. Confirm that native stacks and
+WayPoint both halt before the next exposure on an unsuccessful Z move. Measure
+async return, dispatch, idle at target, and first stable frame independently.
+The simulator cannot establish the microscope's timing, limits or frame stability.
+
+## Existing MATLAB helper
+
 This module provides a Z-only motion API that reuses existing ScanImage objects (`hSI` / `hSICtl`) and does not open a second serial connection.
 
 ## WPv3 Integration (No `WP.mlapp` edits)

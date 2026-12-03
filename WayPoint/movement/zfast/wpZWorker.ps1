@@ -1,0 +1,230 @@
+param([Parameter(Mandatory=$true)][string]$Config, [int]$SimulateLostReplyForMove = 0)
+
+$ErrorActionPreference = 'Stop'
+$culture = [Globalization.CultureInfo]::InvariantCulture
+$inputStream = [IO.StreamReader]::new([Console]::OpenStandardInput())
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$port = $null
+$pending = $null
+$motionPossible = $false
+$simPosition = 0
+$simTarget = 0
+$simArrival = 0
+$simIdleAt = 0
+$failed = $false
+
+function Publish($state, $id = 0, $position = $null, $detail = '') {
+    [Console]::WriteLine((@{state=$state; id=$id; position=$position; detail=$detail;
+        ms=$clock.ElapsedMilliseconds} | ConvertTo-Json -Compress))
+}
+
+function Exchange([string]$command) {
+    if ($configData.mode -eq 'simulator') {
+        switch -Regex ($command) {
+            '^VER$' { return '3.0' }
+            '^LIMITS$' { return '00' }
+            '^POS$' {
+                if ($clock.ElapsedMilliseconds -ge $script:simArrival) { $script:simPosition = $script:simTarget }
+                return "0 0 $script:simPosition"
+            }
+            '^S$' {
+                if ($clock.ElapsedMilliseconds -lt $script:simIdleAt) { return '0' }
+                return [string][int]($clock.ElapsedMilliseconds -lt $script:simArrival)
+            }
+            '^ABS 0 0 (-?\d+)$' {
+                $script:simTarget = [int]$Matches[1]
+                $script:simIdleAt = $clock.ElapsedMilliseconds + 25
+                $script:simArrival = $clock.ElapsedMilliseconds + 85
+                if ($SimulateLostReplyForMove -ne 0 -and $pending.id -eq $SimulateLostReplyForMove) {
+                    throw 'Simulated loss of ABS reply after motion was accepted'
+                }
+                return '0'
+            }
+            '^STOP$' {
+                $script:simTarget = $script:simPosition
+                $script:simArrival = 0
+                return '0'
+            }
+            default { throw "Unexpected simulated command $command" }
+        }
+    }
+    $port.Write("$command`r")
+    $until = $clock.ElapsedMilliseconds + 75
+    $reply = [Text.StringBuilder]::new()
+    while ($reply.Length -lt 96) {
+        $remaining = $until - $clock.ElapsedMilliseconds
+        if ($remaining -le 0) { throw "Controller reply timed out for $command" }
+        $port.ReadTimeout = [int]$remaining
+        $byte = $port.ReadByte()
+        if ($byte -eq 13) { return $reply.ToString().Trim() }
+        if ($byte -ne 9 -and ($byte -lt 32 -or $byte -gt 126)) { throw 'Invalid serial reply byte' }
+        [void]$reply.Append([char]$byte)
+    }
+    throw 'Controller reply exceeded maximum length'
+}
+
+function Moving {
+    $reply = Exchange 'S'
+    if ($reply -notmatch '^\d{1,3}$') { throw "Invalid motion status $reply" }
+    return [int]$reply -ne 0
+}
+
+function Position {
+    $reply = Exchange 'POS'
+    if ($reply -notmatch '^([+-]?\d+)\s+([+-]?\d+)\s+([+-]?\d+)$') {
+        throw "Invalid controller position $reply"
+    }
+    return @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+}
+
+function CheckLimits {
+    $reply = Exchange 'LIMITS'
+    if ($reply -notmatch '^[0-9A-Fa-f]{1,2}$' -or [Convert]::ToInt32($reply,16) -ne 0) {
+        throw "Controller limits unavailable or active ($reply)"
+    }
+}
+
+function StopMotion {
+    if ((Exchange 'STOP') -cne '0') { throw 'Controller did not acknowledge STOP' }
+    $until = $clock.ElapsedMilliseconds + 750
+    while (Moving) {
+        if ($clock.ElapsedMilliseconds -ge $until) { throw 'Controller did not stop' }
+        Start-Sleep -Milliseconds 10
+    }
+    $script:motionPossible = $false
+    return Position
+}
+
+try {
+    $configData = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
+    if ($configData.mode -notin @('simulator','hardware')) { throw 'Specify simulator or hardware mode' }
+    foreach ($key in @('minSteps','maxSteps','maxMoveSteps','settleMs')) {
+        $value = $configData.$key
+        if ($null -eq $value -or $value -is [string] -or $value -is [bool] -or
+            $value -ne [int]$value) { throw "Invalid integer configuration value $key" }
+    }
+    if ($configData.minSteps -ge $configData.maxSteps -or $configData.maxMoveSteps -le 0 -or
+        $configData.settleMs -lt 0 -or $configData.settleMs -gt 5000) { throw 'Invalid Z envelope or settling time' }
+    if ($configData.mode -eq 'hardware') {
+        if ($SimulateLostReplyForMove -ne 0) { throw 'Simulated faults require simulator mode' }
+        if ($configData.port -ne 'COM8' -or $configData.version -notmatch '^3\.\d+$') {
+            throw 'Hardware mode requires COM8 and the verified 3.x controller version'
+        }
+        $port = [IO.Ports.SerialPort]::new($configData.port,38400,'None',8,'One')
+        $port.ReadTimeout = 75
+        $port.WriteTimeout = 75
+        $port.NewLine = "`r"
+        $port.Open()
+        if ((Exchange 'VER') -cne $configData.version) { throw 'Controller version differs from configuration' }
+    }
+    if (Moving) { throw 'Controller moving at startup' }
+    CheckLimits
+    $position = Position
+    if ($position[2] -lt $configData.minSteps -or $position[2] -gt $configData.maxSteps) {
+        throw 'Initial position outside the commissioned Z envelope'
+    }
+    Publish 'ready' 0 $position
+    $nextPoll = $clock.ElapsedMilliseconds + 50
+    $read = $inputStream.ReadLineAsync()
+    while ($true) {
+        if ($read.IsCompleted) {
+            $line = $read.GetAwaiter().GetResult()
+            if ($null -eq $line -or $line -ceq 'close') { break }
+            $read = $inputStream.ReadLineAsync()
+            $request = $line | ConvertFrom-Json
+            if ($request.op -ceq 'sample') {
+                if ($null -eq $pending) {
+                    $moving = Moving
+                    $position = Position
+                    Publish $(if ($moving) {'busy'} else {'ready'}) 0 $position
+                } else { Publish 'sampleSkipped' }
+                continue
+            }
+            if ($request.op -ceq 'stop') {
+                $position = StopMotion
+                if ($null -ne $pending) { Publish 'stopped' $pending.id $position }
+                $pending = $null
+                Publish 'stopAck' 0 $position
+                continue
+            }
+            if ($request.op -cne 'move' -or $request.id -le 0 -or $request.z -ne [int]$request.z) {
+                throw 'Invalid worker request'
+            }
+            if ($null -ne $pending) { Publish 'rejected' $request.id $null 'Z already has an active move'; continue }
+            $pending = $request
+            if (Moving) { throw 'Unexpected external movement' }
+            CheckLimits
+            $position = Position
+            $z = [int]$request.z
+            if ($position[2] -lt $configData.minSteps -or $position[2] -gt $configData.maxSteps -or
+                $z -lt $configData.minSteps -or $z -gt $configData.maxSteps -or
+                [Math]::Abs([long]$z-$position[2]) -gt $configData.maxMoveSteps) {
+                Publish 'rejected' $request.id $position 'Move outside commissioned Z envelope or step limit'
+                $pending = $null
+                continue
+            }
+            if ($read.IsCompleted) {
+                Publish 'stopped' $request.id $position
+                $pending = $null
+                continue
+            }
+            $anchor = $position
+            if ($z -ne $position[2]) {
+                $motionPossible = $true
+                if ((Exchange "ABS $($position[0]) $($position[1]) $z") -cne '0') {
+                    throw 'Controller did not acknowledge ABS'
+                }
+            }
+            $deadline = $clock.ElapsedMilliseconds + 10000
+            $atTargetSince = $null
+            $nextPoll = 0
+            Publish 'dispatched' $request.id $position
+        }
+
+        if ($null -ne $pending -and $clock.ElapsedMilliseconds -ge $nextPoll) {
+            $moving = Moving
+            if ($clock.ElapsedMilliseconds -ge $deadline) { throw 'Z move timed out' }
+            if ($moving) { $atTargetSince = $null }
+            else {
+                CheckLimits
+                $position = Position
+                if ($position[0] -ne $anchor[0] -or $position[1] -ne $anchor[1]) { throw 'Unexpected controller XY movement' }
+                if ($position[2] -lt $configData.minSteps -or $position[2] -gt $configData.maxSteps) {
+                    throw 'Controller stopped outside the commissioned Z envelope'
+                }
+                # An early idle reply at the original position cannot complete a nonzero move.
+                $tolerance = [Math]::Min(10, [Math]::Max(0, [Math]::Abs([long]$pending.z-$anchor[2])-1))
+                if ([Math]::Abs([long]$position[2]-$pending.z) -le $tolerance -and -not (Moving)) {
+                    if ($null -eq $atTargetSince) { $atTargetSince = $clock.ElapsedMilliseconds }
+                    if ($clock.ElapsedMilliseconds-$atTargetSince -ge $configData.settleMs -and -not $read.IsCompleted) {
+                        $motionPossible = $false
+                        Publish 'complete' $pending.id $position
+                        $pending = $null
+                    }
+                } else { $atTargetSince = $null }
+            }
+            $nextPoll = $clock.ElapsedMilliseconds + 10
+        }
+        if ($null -eq $pending) { [void]$read.Wait(50) }
+        else { [void]$read.Wait([int][Math]::Min(10,[Math]::Max(0,$nextPoll-$clock.ElapsedMilliseconds))) }
+    }
+} catch {
+    $failed = $true
+    $detail = $_.Exception.Message
+    if ($motionPossible) {
+        try { if ($null -ne $port) { $port.DiscardInBuffer() }; $null = StopMotion }
+        catch { $detail += " | Stop unconfirmed: $($_.Exception.Message)" }
+    }
+    Publish 'fault' $(if ($null -eq $pending) {0} else {$pending.id}) $null $detail
+} finally {
+    try {
+        if ($motionPossible) { $null = StopMotion }
+    } catch {
+        $failed = $true
+        Publish 'fault' 0 $null "Shutdown stop unconfirmed: $($_.Exception.Message)"
+    } finally {
+        if ($null -ne $port) { $port.Dispose() }
+        $inputStream.Dispose()
+    }
+}
+if ($failed) { exit 1 }
