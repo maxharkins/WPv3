@@ -24,6 +24,16 @@ Existing directory names are retained for MATLAB path compatibility. Local
 caches are ignored. Ignoring these files does not remove them from disk.
 STL/TIFF and other acquisition exports remain covered by the root ignore rules.
 
+## ScanImage machine data file (MDF)
+
+The instrument MDF is [MP2000_2023.m](file:///C:/Users/SCIENTIFICA/Documents/MATLAB/MDFs/MP2000%20Premium%20ScanImage/MP2000_2023.m),
+located at `C:\Users\SCIENTIFICA\Documents\MATLAB\MDFs\MP2000 Premium ScanImage\MP2000_2023.m`.
+
+An [archived reference copy](reference/mdf/MP2000_2023.m.txt) was captured on
+2026-12-03. It is for reference only and is not used by WayPoint or ScanImage.
+The `.m.txt` extension keeps the snapshot from being treated as a MATLAB script.
+Use the original instrument MDF for configuration; the snapshot is not kept in sync.
+
 ## Offline validation
 
 From this folder, in a separate MATLAB process:
@@ -43,6 +53,7 @@ Simulator-dependent service tests and build instructions are described in
 
 ## Workflows
 
+- [Acquisition computer troubleshooting: browser startup and high disk usage](reference/COMPUTER_TROUBLESHOOTING.md)
 - [Design workspace and contour planning](planning/DESIGN_WORKSPACE.md)
 - [Adaptive STL stage coverage and overlap exposure](planning/ADAPTIVE_STAGE_COVERAGE.md)
 - [Resume interrupted line scans](scanning/SCAN_RECOVERY.md)

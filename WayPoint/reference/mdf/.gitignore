@@ -1,0 +1,2 @@
+# Keep the archived MDF text snapshot despite the repository-wide *.txt rule.
+!MP2000_2023.m.txt
