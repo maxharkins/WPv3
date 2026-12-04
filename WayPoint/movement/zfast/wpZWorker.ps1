@@ -38,12 +38,12 @@ function Exchange([string]$command) {
                 if ($SimulateLostReplyForMove -ne 0 -and $pending.id -eq $SimulateLostReplyForMove) {
                     throw 'Simulated loss of ABS reply after motion was accepted'
                 }
-                return '0'
+                return 'A'
             }
             '^STOP$' {
                 $script:simTarget = $script:simPosition
                 $script:simArrival = 0
-                return '0'
+                return 'A'
             }
             default { throw "Unexpected simulated command $command" }
         }
@@ -79,13 +79,13 @@ function Position {
 
 function CheckLimits {
     $reply = Exchange 'LIMITS'
-    if ($reply -notmatch '^[0-9A-Fa-f]{1,2}$' -or [Convert]::ToInt32($reply,16) -ne 0) {
+    if ($reply -notmatch '^[0-9A-Fa-f]{1,2}$' -or [Convert]::ToInt32($reply,16) -ne $idleLimitByte) {
         throw "Controller limits unavailable or active ($reply)"
     }
 }
 
 function StopMotion {
-    if ((Exchange 'STOP') -cne '0') { throw 'Controller did not acknowledge STOP' }
+    RequireAcknowledgement 'STOP'
     $until = $clock.ElapsedMilliseconds + 750
     while (Moving) {
         if ($clock.ElapsedMilliseconds -ge $until) { throw 'Controller did not stop' }
@@ -95,8 +95,16 @@ function StopMotion {
     return Position
 }
 
+function RequireAcknowledgement([string]$command) {
+    $reply = Exchange $command
+    if ($reply -cnotin @('A','0')) {
+        throw "Unexpected reply to $command ('$reply')"
+    }
+}
+
 try {
     $configData = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
+    $idleLimitByte = 0
     if ($configData.mode -notin @('simulator','hardware')) { throw 'Specify simulator or hardware mode' }
     foreach ($key in @('minSteps','maxSteps','maxMoveSteps','settleMs')) {
         $value = $configData.$key
@@ -110,6 +118,10 @@ try {
         if ($configData.port -ne 'COM8' -or $configData.version -notmatch '^3\.\d+$') {
             throw 'Hardware mode requires COM8 and the verified 3.x controller version'
         }
+        if ($configData.idleLimitReply -notmatch '^[0-9A-Fa-f]{1,2}$') {
+            throw 'Set idleLimitReply to the verified interior LIMITS reply'
+        }
+        $idleLimitByte = [Convert]::ToInt32($configData.idleLimitReply,16)
         $port = [IO.Ports.SerialPort]::new($configData.port,38400,'None',8,'One')
         $port.ReadTimeout = 75
         $port.WriteTimeout = 75
@@ -171,9 +183,7 @@ try {
             $anchor = $position
             if ($z -ne $position[2]) {
                 $motionPossible = $true
-                if ((Exchange "ABS $($position[0]) $($position[1]) $z") -cne '0') {
-                    throw 'Controller did not acknowledge ABS'
-                }
+                RequireAcknowledgement "ABS $($position[0]) $($position[1]) $z"
             }
             $deadline = $clock.ElapsedMilliseconds + 10000
             $atTargetSince = $null
@@ -218,7 +228,7 @@ try {
     Publish 'fault' $(if ($null -eq $pending) {0} else {$pending.id}) $null $detail
 } finally {
     try {
-        if ($motionPossible) { $null = StopMotion }
+        if ($motionPossible -and -not $failed) { $null = StopMotion }
     } catch {
         $failed = $true
         Publish 'fault' 0 $null "Shutdown stop unconfirmed: $($_.Exception.Message)"

@@ -63,7 +63,10 @@ Use `mode` set to `hardware`, `port` set to `COM8`, and `version` set to the
 exact independently verified 3.x controller `VER` reply. Set integer
 `minSteps`, `maxSteps`, `maxMoveSteps` and `settleMs` from the rig's commissioned
 travel envelope, safe step size and measured optical settling. The simulator
-values are synthetic. Confirm the controller's coordinate origin, sign, 100
+values are synthetic. Set `idleLimitReply` to the hexadecimal `LIMITS` reply
+verified away from the end switches on the installed controller. The worker
+faults when it sees a different reply, including at a physical endpoint.
+Confirm the controller's coordinate origin, sign, 100
 steps/µm, and protocol replies on this installed firmware. Physical joystick
 motion and controller zeroing must be excluded while making software moves.
 
