@@ -122,7 +122,12 @@ guarantee a physical stop after cable loss. Reconnect only inspects and polls.
 Loss of the controlling TCP client requests stop of an active move. A client
 heartbeat absent for 3 seconds also requests stop. Long MATLAB execution can
 delay client heartbeats; finite acquisition chunks should therefore finish
-before the next move is requested. Serial monitoring continues independently.
+before the next move is requested. The service opens the serial port and
+discovers the controller when a TCP client connects. After the last client
+disconnects and any pending controlled stop resolves or faults, the service
+releases the port and waits on localhost without polling the controller.
+The physical joystick remains connected directly to the controller. The next
+client gets fresh controller discovery and XY readback.
 
 State contains a session, sequence, monotonic service timestamp, UTC timestamp,
 reported XY and ages, requested target, motion/connection validity, active move

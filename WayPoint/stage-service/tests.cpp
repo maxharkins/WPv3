@@ -15,7 +15,7 @@ struct Rig {
         core=std::make_unique<wp::Core>(sim,options,[&](const std::string&s){messages.push_back(s);},[&]{return "session"+std::to_string(++generation);});
     }
     void advance(double ms){double end=now+ms;while(now<end){now+=2;sim.now=now;core->tick(now);}}
-    void connect(){advance(1200);require(core->connected(),"Configuration/fragmented multiline handshake");core->client(true,now);}
+    void connect(){core->client(true,now);advance(1200);require(core->connected(),"Configuration/fragmented multiline handshake");}
     void command(std::string id,std::string tail){core->command(wp::parseCommand("WP1 "+core->session()+" "+id+" "+tail),now);}
     bool event(const std::string&id,const std::string&phase){for(auto&s:messages)if(s.find("\"id\":\""+id+"\"")!=std::string::npos&&s.find("\"phase\":\""+phase+"\"")!=std::string::npos)return true;return false;}
     size_t moves(){return std::count_if(sim.sent.begin(),sim.sent.end(),[](const std::string&s){return s.rfind("G,",0)==0;});}
@@ -75,6 +75,20 @@ int main(){try {
     {
         Rig r;r.connect();r.command("1","MOVE REL 1000 0 100");r.advance(50);r.core->client(false,r.now);r.advance(500);
         require(r.event("1","stopped")&&!r.event("1","completed"),"Client disconnect stops active motion");
+        require(!r.core->servicingController(),"Release controller after confirming disconnect stop");
+    }
+    {
+        Rig r;r.advance(5000);
+        require(r.sim.sent.empty()&&!r.core->servicingController(),"No discovery or polling before a client connects");
+        r.connect();
+        auto previousSession=r.core->session();
+        auto commandCount=r.sim.sent.size();
+        r.core->client(false,r.now);r.advance(5000);
+        require(r.sim.sent.size()==commandCount&&!r.core->servicingController(),"Idle disconnect releases controller without issuing serial commands");
+        r.sim.joystick(8620,-2400);
+        r.connect();
+        require(r.core->session()!=previousSession&&r.moves()==0,"Reconnect discovers a fresh session without dispatching motion");
+        require(r.messages.back().find("[8620,-2400]")!=std::string::npos,"Reconnect reads position after offline joystick movement");
     }
     {
         Rig r;r.connect();size_t count=r.moves();r.sim.joystick(8620,-2400);r.advance(500);

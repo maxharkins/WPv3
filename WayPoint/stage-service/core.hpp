@@ -218,9 +218,10 @@ public:
     const std::string& session() const { return session_; }
     bool connected() const { return connected_; }
     bool moving() const { return move_.has_value(); }
+    bool servicingController() const { return clientPresent_ || opened_; }
     void client(bool present, double now) {
         now_ = now; clientPresent_ = present; heartbeatAt_ = now; lastId_ = 0;
-        if (!present && move_) {
+        if (!present && move_ && !stop_) {
             Command c; c.id = "0"; c.op = "STOP";
             try { pendingStopSent_ = now_; sendStop(c); } catch (const std::exception& e) { fail(e.what()); }
         }
@@ -251,6 +252,13 @@ public:
     void tick(double now) {
         now_ = now;
         try {
+            if (!clientPresent_ && !move_ && !stop_) {
+                if (opened_) {
+                    invalidate("Waiting for XY client");
+                    nextConnect_ = now_;
+                }
+                return;
+            }
             if (!opened_) {
                 if (now_ < nextConnect_) { if (now_-lastPublish_ >= 250) publish(); return; }
                 link_.open(); opened_ = true; initialise();

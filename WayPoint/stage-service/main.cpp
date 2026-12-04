@@ -97,8 +97,20 @@ int main(int argc,char**argv) {
         Pacer pacer;
         std::cout<<"ProScan service: 127.0.0.1:"<<tcpPort<<" "<<(simulation?"SIMULATED":com)<<" baud="<<baud<<" motion="<<(options.motion?"enabled":"read-only")<<std::endl;
         while(running) {
+            if (!core->servicingController()) {
+                fd_set readable;
+                FD_ZERO(&readable);
+                FD_SET(listener, &readable);
+                timeval timeout{1, 0}; // Wake periodically to observe shutdown.
+                int ready = select(0, &readable, nullptr, nullptr, &timeout);
+                if (!running) break;
+                if (ready == SOCKET_ERROR) throw std::runtime_error("Listener wait failed");
+                if (ready == 0) continue;
+            }
             if(auto* sim=dynamic_cast<wp::Simulator*>(link.get()))sim->now=ms();
-            SOCKET newcomer=accept(listener,nullptr,nullptr);
+            // Let a disconnected client's stop finish before admitting a new client.
+            SOCKET newcomer=client!=INVALID_SOCKET || !core->servicingController()
+                ? accept(listener,nullptr,nullptr) : INVALID_SOCKET;
             if(newcomer!=INVALID_SOCKET){if(client!=INVALID_SOCKET)closesocket(newcomer);else{client=newcomer;nonblocking(client);BOOL yes=TRUE;setsockopt(client,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<char*>(&yes),sizeof(yes));core->client(true,ms());core->publish();}}
             if(client!=INVALID_SOCKET) {
                 char bytes[2048];int count=recv(client,bytes,sizeof(bytes),0);
