@@ -11,13 +11,26 @@ function testCircleFillStroke()
     assert(max(diff(sort(radii)))<=ring.Sampling_um+1e-7,'Stroke has radial gaps');
     region=scene.circleRegion(1);assert(~isinterior(region,20,30)&&isinterior(region,40,30));
     scene.setCircleStyle(1,true,false,8);fill=wpBuildDesignContourPlan(scene,1,cfg);
-    radii=pathRadii(fill,[20 30]);
-    assert(abs(max(radii)-19)<1e-7&&min(radii)<=1,'Fill misses its boundary or center');
-    assert(max(diff(sort(radii)))<=fill.Sampling_um+1e-7,'Fill has radial gaps');
+    checkRaster(fill,[20 30],19);
     assert(isinterior(scene.circleRegion(1),20,30));
     scene.setCircleStyle(1,true,true,8);both=wpBuildDesignContourPlan(scene,1,cfg);
-    radii=pathRadii(both,[20 30]);assert(abs(max(radii)-23)<1e-7&&min(radii)<=1);
-    assert(numel(unique(round(radii*1e7)))==both.Strokes,'Fill/stroke overlap caused duplicate passes');
+    checkRaster(both,[20 30],23);
+    % Reproduce the two filled extrusions from the reported run.
+    batchScene=WPDesignScene;
+    batchCfg=cfg;batchCfg.ZStep_um=2.5;batchCfg.FOV_um=630.9;
+    batchCfg.TileOverlap_um=15;batchCfg.BeamWaist_um=.8;batchCfg.BeamOverlap=.33;
+    batchCfg.Dwell_s=.0005;
+    for x=[0 560]
+        i=batchScene.addCircle([x 0],95.46,[135 165]);
+        batchScene.setCircleStyle(i,true,true,0);
+    end
+    batch=wpBuildDesignScenePlan(batchScene,batchCfg);
+    assert(numel(batch.Tiles)==2&&batch.Strokes==26);
+    for t=1:2
+        tile=batch.Tiles(t);
+        assert(isequal(tile.Z,165:-2.5:135));
+        assert(all(cellfun(@(paths)isequal(paths,tile.StrokePaths{1}),tile.StrokePaths)));
+    end
     saved=scene.snapshot();copy=WPDesignScene;copy.restore(saved);
     assert(copy.Objects{1}.FillEnabled&&copy.Objects{1}.StrokeEnabled&&copy.Objects{1}.StrokeWidth_um==8);
     copy.transform(1,[0 0 0],[2 2 1],0);assert(copy.Objects{1}.StrokeWidth_um==16);
@@ -41,6 +54,19 @@ function testCircleFillStroke()
     review=wpOpenDesignContourReview([],ui,1);reviewCleanup=onCleanup(@()deleteIfValid(review));
     preview=getappdata(review,'Preview');preview();p=getappdata(review,'Plan');assert(p.DesignObject.FillEnabled&&p.DesignObject.StrokeWidth_um==6);
     disp('PASS: actual disk fill, centered stroke, combined union, beam compensation, Z planes, migration, style controls, undo/redo, review');
+end
+function checkRaster(plan,center,radius)
+    assert(plan.Strokes==1,'Expected one raster for a filled circle in one field');
+    tile=plan.Tiles;
+    path=tile.StrokePaths{1}{1};
+    world=path+tile.XY-center;
+    assert(all(vecnorm(world,2,2)<=radius+1e-7));
+    a=world(1:2:end,:);b=world(2:2:end,:);
+    assert(all(abs(a(:,2)-b(:,2))<1e-7));
+    assert(all(diff(a(:,2))>0&diff(a(:,2))<=plan.Sampling_um+1e-7));
+    assert(any(abs(a(:,2))<1e-7)&&abs(min(a(:,2))+radius)<1e-5&&abs(max(a(:,2))-radius)<1e-5);
+    assert(all(b(1:2:end,1)>a(1:2:end,1))&&all(b(2:2:end,1)<a(2:2:end,1)));
+    assert(abs(plan.ExposedLength_um-sum(vecnorm(diff(path),2,2)))<1e-7);
 end
 function radii=pathRadii(plan,center)
     radii=[];

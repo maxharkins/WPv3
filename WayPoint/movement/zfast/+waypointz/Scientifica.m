@@ -25,6 +25,8 @@ classdef Scientifica < dabs.resources.devices.MotorController
         LastPositionTime = []
         StopRequest = []
         MoveRequest = []
+        LastReply = ''
+        LastReplyTime = []
     end
 
     methods (Static)
@@ -45,6 +47,8 @@ classdef Scientifica < dabs.resources.devices.MotorController
 
         function reinit(obj)
             obj.deinit();
+            obj.LastReply = '';
+            obj.LastReplyTime = [];
             try
                 config = getenv('WAYPOINT_Z_CONFIG');
                 assert(isfile(config) && ~contains(config,'"'),'Set WAYPOINT_Z_CONFIG to the Z worker JSON file.');
@@ -133,9 +137,18 @@ classdef Scientifica < dabs.resources.devices.MotorController
 
         function requirePosition(obj)
             obj.drain();
-            assert(isempty(obj.errorMsg) && obj.isHomed && ~obj.isMoving && ...
-                ~isempty(obj.LastPositionTime) && toc(obj.LastPositionTime)<.35, ...
-                'WayPointZ:UnknownPosition','WayPoint Z position is unavailable or stale. %s',obj.errorMsg);
+            started = tic;
+            while isempty(obj.errorMsg) && obj.isHomed && ~obj.isMoving
+                if ~isempty(obj.LastPositionTime) && toc(obj.LastPositionTime)<.35
+                    return;
+                end
+                if toc(started)>=.35, break; end
+                if isempty(obj.SampleRequest), obj.requestSample(); end
+                % Let the worker respond without dispatching MATLAB callbacks.
+                System.Threading.Thread.Sleep(int32(5));
+                obj.drain();
+            end
+            error('WayPointZ:UnknownPosition','WayPoint Z position is unavailable or stale. %s',obj.errorMsg);
         end
 
         function tf = queryMoving(obj)
@@ -207,19 +220,36 @@ classdef Scientifica < dabs.resources.devices.MotorController
         function tick(obj)
             try
                 obj.drain();
-                if (~isempty(obj.SampleRequest) && toc(obj.SampleRequest)>.35) || ...
-                        (~isempty(obj.StopRequest) && toc(obj.StopRequest)>1.5) || ...
-                        (~isempty(obj.MoveRequest) && toc(obj.MoveRequest)>11)
-                    obj.fault('Z worker response timed out');
+                ages = [obj.requestAge(obj.SampleRequest), obj.requestAge(obj.StopRequest), ...
+                    obj.requestAge(obj.MoveRequest)];
+                expired = ages > [.35 1.5 11];
+                if any(expired)
+                    requests = {'sample','stop','move'};
+                    detail = sprintf(['Z worker response timed out (%s). Pending ages in seconds ' ...
+                        '[sample, stop, move]: [%.3f, %.3f, %.3f]. Pending move ID: %d. ' ...
+                        'Last reply (%.3f s ago): %s. Prior worker error: %s.'], ...
+                        strjoin(requests(expired),', '),ages(1),ages(2),ages(3),obj.PendingId, ...
+                        obj.requestAge(obj.LastReplyTime),obj.LastReply,obj.errorMsg);
+                    obj.fault(detail);
                     obj.deinit();
-                    obj.fault('Z worker response timed out. Reinitialize Z after checking the controller.');
+                    obj.fault([detail ' Reinitialize Z after checking the controller.']);
+                    warning('WayPointZ:ResponseTimeout','%s',detail);
                 elseif isempty(obj.errorMsg) && obj.PendingId==0 && isempty(obj.StopRequest) && isempty(obj.SampleRequest)
-                    obj.SampleRequest = tic;
-                    obj.send(struct('op','sample'));
+                    obj.requestSample();
                 end
             catch ME
                 obj.fault(ME.message);
             end
+        end
+
+        function age = requestAge(~,started)
+            age = NaN;
+            if ~isempty(started),age = toc(started);end
+        end
+
+        function requestSample(obj)
+            obj.SampleRequest = tic;
+            obj.send(struct('op','sample'));
         end
 
         function drain(obj)
@@ -236,7 +266,9 @@ classdef Scientifica < dabs.resources.devices.MotorController
                     return;
                 end
                 obj.Reader = obj.Process.StandardOutput.ReadLineAsync();
-                obj.accept(jsondecode(char(line)));
+                obj.LastReply = char(line);
+                obj.LastReplyTime = tic;
+                obj.accept(jsondecode(obj.LastReply));
                 if isempty(obj.Reader), return; end
             end
         end

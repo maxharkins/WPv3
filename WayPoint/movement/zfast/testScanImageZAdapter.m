@@ -9,6 +9,8 @@ function testScanImageZAdapter(scanImageRoot)
     cleanup = onCleanup(@()delete(motor)); %#ok<NASGU>
     assert(motor.initSuccessful,'%s',motor.errorMsg);
     assert(isequal(motor.queryPosition(),[0 0 0]));
+    System.Threading.Thread.Sleep(int32(400)); % Age the sample without running timer callbacks.
+    motor.requirePosition();
     called = false;
     started = tic;
     motor.moveAsync([NaN NaN 1],@complete);

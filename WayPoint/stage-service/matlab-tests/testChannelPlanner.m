@@ -20,6 +20,18 @@ function testChannelPlanner()
             assert(all(vecnorm(diff(centers),2,2)<=span*(1-cfg.TileOverlap)+1e-8));
         end
     end
+    lengthwise=cfg;lengthwise.TileOverlap_um=15;
+    tilted=wpBuildChannelPlan([0 0 10],[160 60 42],lengthwise);
+    direction=tilted.B(1:2)-tilted.A(1:2);
+    for tile=tilted.Tiles(:).'
+        for zi=1:numel(tile.Z)
+            seg=tile.Segments{zi};
+            delta=seg(:,3:4)-seg(:,1:2);
+            assert(all(abs(delta*[-direction(2);direction(1)])<1e-7));
+            path=wpChannelRasterPath(seg);
+            checkInside(tilted,[path+tile.XY,repmat(tile.Z(zi),size(path,1),1)]);
+        end
+    end
     cfg.Dwell_s=.001; % Layers exceed the former 0.2 s / 64-sweep limits.
     p=wpBuildChannelPlan([0 0 10],[160 60 16],cfg);
     log=wpNewChannelRunRecord(p);
@@ -37,6 +49,37 @@ function testChannelPlanner()
     assert(strcmp(result.status,'completed')&&result.completedSegments==p.Segments&&blanked);
     expectedLayers=sum(arrayfun(@(t)numel(t.Z),p.Tiles));
     assert(exposures==expectedLayers,'Each tile layer must use one continuous exposure');
+    preparedOps=ops;
+    preparedOps.prepared=cell(size(p.Tiles));
+    for ti=1:numel(p.Tiles)
+        for zi=1:numel(p.Tiles(ti).Z)
+            [paths,counts]=wpChannelLayerPaths(p.Tiles(ti),zi,false);
+            preparedOps.prepared{ti}{zi}=struct('waveforms',{paths},'counts',counts);
+        end
+    end
+    exposures=0;
+    preparedRun=wpExecuteChannelPlan(p,preparedOps,@()cancel,@(~)[]);
+    assert(isequal(result,preparedRun)&&exposures==expectedLayers,'Prepared playback changed layer order or counts');
+    actionLog=[tempname '.jsonl'];logCleanup=onCleanup(@()delete(actionLog));
+    wpAppendChannelLog(actionLog,{struct('operation','move_z','seconds',.001)});
+    wpAppendChannelLog(actionLog,{struct('operation','exposure','seconds',.02)});
+    lines=readlines(actionLog,'EmptyLineRule','skip');
+    first=jsondecode(lines(1));second=jsondecode(lines(2));
+    assert(numel(lines)==2&&strcmp(first.operation,'move_z')&&strcmp(second.operation,'exposure'));
+    hx=ChannelDaqTestResource(0);hy=ChannelDaqTestResource(1);
+    beam=ChannelDaqTestResource;task=ChannelDaqTestResource;
+    waveform=struct('Vao',zeros(8,2),'positioningVao',zeros(2,2),'device','MockDAQ', ...
+        'channels',[0 1],'stats',struct('Fs_Hz',1000,'N_total',8,'beamMode','software_fallback'));
+    runTask=WPChannelDaqTask(hx,hy,waveform,@()task);
+    assert(~hx.reserved&&~hy.reserved);
+    for count=[8 12]
+        waveform.stats.N_total=count;waveform.Vao=zeros(count,2);
+        playPreexistingPathSIStyle(hx,hy,[],[],.001,'BeamHandle',beam,'PowerFrac',.5, ...
+            'PreparedWaveform',waveform,'RunTask',runTask);
+    end
+    assert(task.configured==1&&task.starts==4&&isequal(task.counts,[2 8 2 12])&&beam.power==0);
+    runTask.close();
+    assert(task.closed&&hx.reserved&&hy.reserved);
     exposures=0;cancel=false;failed=true;
     try wpExecuteChannelPlan(p,ops,@()cancel,@(~)[]); error('Test:Expected','Missing exposure error');
     catch ME,assert(strcmp(ME.identifier,'Test:Exposure'));end

@@ -9,6 +9,7 @@ function win=wpOpenDesignWorkspace(app)
     else
         scene=[];
     end
+    wpMosaicHardwareTrace('start_design_session',struct('connected',connected));
     if isempty(scene),scene=WPDesignScene;end
     scene.ensureCircleStyles();
     win=uifigure('Name','WayPoint | Design','Position',[100 100 1250 820],'Tag','WPDesignWorkspace');
@@ -21,14 +22,17 @@ function win=wpOpenDesignWorkspace(app)
     selected=0;mode='Select';pending=[];drag=[];undoStack={};redoStack={};dirty=false;show3D=false;
     lastRevision=scene.Revision;rendering=false;
     mosaicSelected=false;mosaicRegion=[];stageXY=[NaN NaN];stageTimer=[];stageMarker=[];stageOutline=[];
-    mosaicValues=[scene.ViewZ scene.ViewZ 1.3 10 0 5]; % Z min/max, zoom, overlap %, power %, Z step
+    mosaicValues=[scene.ViewZ scene.ViewZ 1.3 15 0 5]; % Z min/max, zoom, overlap µm, power %, Z step
+    contourReviews=gobjects(0);
+    stackEnabled=false;
     if connected
         stageClient=wpGetStageClient(app);
         if stageClient.isFresh(),stageXY=stageClient.Latest.reported_xy_um(:).';end
-        mosaicValues=[wpGetTrackedZ(app) wpGetTrackedZ(app) double(app.hSI.hRoiManager.scanZoomFactor) 10 double(app.hSI.hBeams.powers(1)) 5];
+        mosaicValues(1:2)=wpGetTrackedZ(app);
+        mosaicValues(5)=double(app.hSI.hBeams.powers(1));
         savedMosaic=getappdata(app.UIFigure,'WPDesignMosaicSettings');
         if isstruct(savedMosaic)&&all(isfield(savedMosaic,{'Region','Values'}))
-            mosaicRegion=savedMosaic.Region;mosaicValues=savedMosaic.Values;
+            mosaicRegion=savedMosaic.Region;[mosaicValues,stackEnabled]=readMosaicValues(savedMosaic);
             mosaicSelected=~isempty(mosaicRegion);
         end
     end
@@ -40,27 +44,54 @@ function win=wpOpenDesignWorkspace(app)
     bar=uigridlayout(root,[1 10]);bar.Layout.Column=[1 3];bar.RowHeight={'1x'};
     bar.ColumnWidth={90,100,90,85,65,65,65,65,'1x',105};bar.Padding=0;bar.BackgroundColor=bg;
     tool=uidropdown(bar,'Items',{'Select','Channel','Circle','Polygon','Mosaic'},'ValueChangedFcn',@changeTool,'Tag','DesignTool');
-    uibutton(bar,'Text','Import…','ButtonPushedFcn',@(~,~)safe(@importObject));
-    uibutton(bar,'Text','Transform…','ButtonPushedFcn',@(~,~)safe(@transformObject));
-    uibutton(bar,'Text','Duplicate','ButtonPushedFcn',@(~,~)safe(@duplicate));
-    uibutton(bar,'Text','Undo','ButtonPushedFcn',@(~,~)undo);
-    uibutton(bar,'Text','Redo','ButtonPushedFcn',@(~,~)redo);
-    uibutton(bar,'Text','Fit','ButtonPushedFcn',@(~,~)fitView);
-    viewButton=uibutton(bar,'Text','3D','ButtonPushedFcn',@(~,~)toggle3D);
+    tool.Tooltip='Select and drag objects, draw geometry, or define a mosaic region.';
+    uibutton(bar,'Text','Import…','Tooltip','Import an STL mesh, SVG outline, or PNG, TIFF, or JPEG reference image.','ButtonPushedFcn',@(~,~)safe(@importObject));
+    uibutton(bar,'Text','Transform…','Tooltip','Move the selected object by XYZ offsets, scale each axis, or rotate in the XY plane.','ButtonPushedFcn',@(~,~)safe(@transformObject));
+    uibutton(bar,'Text','Duplicate','Tooltip','Copy the selected object with a 10 µm offset along X and Y.','ButtonPushedFcn',@(~,~)safe(@duplicate));
+    uibutton(bar,'Text','Undo','Tooltip','Undo the last recorded scene edit.','ButtonPushedFcn',@(~,~)undo);
+    uibutton(bar,'Text','Redo','Tooltip','Reapply the last scene edit you undid.','ButtonPushedFcn',@(~,~)redo);
+    uibutton(bar,'Text','Fit','Tooltip','Zoom to fit the scene in the view.','ButtonPushedFcn',@(~,~)fitView);
+    viewButton=uibutton(bar,'Text','3D','Tooltip','Switch between the XY editing view and the rotatable 3D preview.','ButtonPushedFcn',@(~,~)toggle3D);
     label(bar,'');
-    uibutton(bar,'Text','Review…','ButtonPushedFcn',@(~,~)safe(@review));
-    left=uigridlayout(root,[11 1]);left.Layout.Row=2;left.Layout.Column=1;
-    left.RowHeight={22,'1x',28,22,28,28,28,28,28,28,38};left.BackgroundColor=bg;
+    uibutton(bar,'Text','Review…','Tooltip','Review and preview all objects in the scene.','ButtonPushedFcn',@(~,~)safe(@review));
+    left=uigridlayout(root,[13 1]);left.Layout.Row=2;left.Layout.Column=1;
+    left.RowHeight={22,'1x',28,18,54,28,28,28,25,38,86,39,25};left.BackgroundColor=bg;
+    left.RowSpacing=6;
     label(left,'Objects');objects=uilistbox(left,'Items',{},'ValueChangedFcn',@pickObject,'Tag','DesignObjects');
-    uibutton(left,'Text','Delete','ButtonPushedFcn',@(~,~)safe(@removeObject));
-    label(left,'Images');images=uicheckbox(left,'Text','Mosaic','Value',true,'FontColor',fg,'ValueChangedFcn',@(~,~)render);
-    ghosts=uicheckbox(left,'Text','Other depths','Value',true,'FontColor',fg,'ValueChangedFcn',@(~,~)render);
-    uibutton(left,'Text','Save…','ButtonPushedFcn',@(~,~)safe(@saveScene));
-    uibutton(left,'Text','Open…','ButtonPushedFcn',@(~,~)safe(@loadScene));
-    uibutton(left,'Text','Capture layer','ButtonPushedFcn',@(~,~)safe(@captureLayer),'Enable',onoff(connected));
+    objects.Tooltip='Select an object to edit its properties.';
+    uibutton(left,'Text','Delete','Tooltip','Remove the selected object from the scene.','ButtonPushedFcn',@(~,~)safe(@removeObject));
+    label(left,'Images');
+    visibility=uigridlayout(left,[3 1]);visibility.Padding=0;visibility.RowSpacing=0;
+    visibility.RowHeight={18,18,18};visibility.BackgroundColor=bg;
+    images=uicheckbox(visibility,'Text','Show Mosaic','Value',true,'FontColor',fg,'ValueChangedFcn',@(~,~)render);
+    guides=uicheckbox(visibility,'Text','Show guides','Value',false,'FontColor',fg,'Tag','DesignMosaicGuides', ...
+        'Tooltip','Show tile outlines and the dashed waypoint path.','ValueChangedFcn',@(~,~)render);
+    ghosts=uicheckbox(visibility,'Text','Show other depths','Value',true,'FontColor',fg,'ValueChangedFcn',@(~,~)render);
+    images.Tooltip='Show or hide reference images and captured mosaic tiles.';
+    ghosts.Tooltip='Show faint outlines of objects at other depths in the XY view.';
+    fileButtons=uigridlayout(left,[1 2]);fileButtons.Padding=0;fileButtons.ColumnSpacing=6;fileButtons.BackgroundColor=bg;
+    uibutton(fileButtons,'Text','Open…','Tooltip','Load a saved WayPoint scene from a MAT file.','ButtonPushedFcn',@(~,~)safe(@loadScene));
+    uibutton(fileButtons,'Text','Save…','Tooltip','Save the scene and mosaic settings to a MAT file.','ButtonPushedFcn',@(~,~)safe(@saveScene));
+    uibutton(left,'Text','Capture layer','Tooltip','Capture the current microscope field of view as a reference image.','ButtonPushedFcn',@(~,~)safe(@captureLayer),'Enable',onoff(connected));
     mosaicButton=uibutton(left,'Text','Grab mosaic','Tag','DesignGrabMosaic', ...
+        'Tooltip','Acquire microscope images across the defined mosaic region and Z range.', ...
         'ButtonPushedFcn',@(~,~)safe(@grabMosaic),'Enable',onoff(connected));
+    clearImagesButton=uibutton(left,'Text','Clear images','Tag','DesignClearImages', ...
+        'Tooltip','Remove captured tiles and reference images from this scene. Undo restores them.', ...
+        'ButtonPushedFcn',@(~,~)safe(@clearImages));
     stageLabel=label(left,'Stage XY unavailable');stageLabel.WordWrap='on';stageLabel.Tag='DesignStagePosition';
+    histogramAx=uiaxes(left,'Color',bg,'XColor',fg,'YTick',[],'Tag','DesignHistogram');
+    disableDefaultInteractivity(histogramAx);histogramAx.Toolbar.Visible='off';
+    bounds=uigridlayout(left,[2 2]);bounds.Padding=0;bounds.RowHeight={16,23};bounds.RowSpacing=0;bounds.BackgroundColor=bg;
+    label(bounds,'Black');label(bounds,'White');
+    black=uieditfield(bounds,'numeric','Tooltip','Black level in image intensity units', ...
+        'Tag','DesignBlackLevel','ValueChangedFcn',@(~,~)editContrast());
+    white=uieditfield(bounds,'numeric','Tooltip','White level in image intensity units', ...
+        'Tag','DesignWhiteLevel','ValueChangedFcn',@(~,~)editContrast());
+    autoContrast=uibutton(left,'Text','Auto (5–95%)','Tag','DesignAutoContrast', ...
+        'Tooltip','Use the 5th percentile for black and the 95th percentile for white.', ...
+        'ButtonPushedFcn',@(~,~)safe(@applyAutoContrast));
+    contrast=[];histogramKey={};counts=[];edges=[];blackLine=[];whiteLine=[];
     ax=uiaxes(root,'Color',bg,'XColor',fg,'YColor',fg,'ZColor',fg,'Tag','DesignXY');
     ax.Layout.Row=2;ax.Layout.Column=2;hold(ax,'on');axis(ax,'equal');view(ax,2);
     ax.XLim=[-250 250];ax.YLim=[-250 250];ax.ZDir='reverse';xlabel(ax,'X (µm)');ylabel(ax,'Y (µm)');
@@ -70,9 +101,10 @@ function win=wpOpenDesignWorkspace(app)
     end
     ax.Toolbar.Visible='on';disableDefaultInteractivity(ax);
     ax.ButtonDownFcn=@canvasDown;
-    right=uigridlayout(root,[15 2]);right.Layout.Column=3;right.Layout.Row=2;
-    right.RowHeight={28,28,28,28,28,28,28,28,28,28,28,28,28,'1x',38};right.ColumnWidth={70,'1x'};right.BackgroundColor=bg;
+    right=uigridlayout(root,[19 2]);right.Layout.Column=3;right.Layout.Row=2;
+    right.RowHeight=[repmat({28},1,17) {'1x',38}];right.ColumnWidth={100,'1x'};right.BackgroundColor=bg;
     name=uieditfield(right,'text','Value','','ValueChangedFcn',@(~,~)safe(@rename));name.Layout.Column=[1 2];
+    name.Tooltip='Edit the selected object name as shown in the Objects list.';
     fields=struct();fieldLabels=struct();spec={'ax','A X';'ay','A Y';'az','A Z';'bx','B X';'by','B Y';'bz','B Z';'diameter','Ø';'bottom','Z min';'top','Z max'};
     for k=1:size(spec,1)
         l=label(right,spec{k,2});l.Layout.Row=k+1;l.Layout.Column=1;
@@ -81,28 +113,40 @@ function win=wpOpenDesignWorkspace(app)
     end
     circleFill=uicheckbox(right,'Text','Fill','FontColor',fg,'Tag','DesignCircleFill','ValueChangedFcn',@(~,~)safe(@editStyle));
     circleFill.Layout.Row=11;circleFill.Layout.Column=[1 2];
+    circleFill.Tooltip='Rasterize the interior for ablation.';
     circleStroke=uicheckbox(right,'Text','Stroke','Value',true,'FontColor',fg,'Tag','DesignCircleStroke','ValueChangedFcn',@(~,~)safe(@editStyle));
     circleStroke.Layout.Row=12;circleStroke.Layout.Column=[1 2];
+    circleStroke.Tooltip='Include the circle outline in the design.';
     strokeLabel=label(right,'Width');strokeLabel.Layout.Row=13;
     strokeWidth=uieditfield(right,'numeric','Limits',[0 Inf],'Tag','DesignCircleStrokeWidth','ValueChangedFcn',@(~,~)safe(@editStyle));
     strokeWidth.Layout.Row=13;strokeWidth.Layout.Column=2;
     strokeWidth.Tooltip='Stroke width in µm, centered on the circle outline. 0 = one beam-width contour.';
-    mosaicFields=struct();mosaicLabels=struct();mosaicSpec={'overlap','Overlap %';'power','Power %';'zstep','Z step'};
+    mosaicFields=struct();mosaicLabels=struct();
+    mosaicSpec={
+        'overlap','Tile overlap (µm)','Minimum overlap between adjacent tiles, shared with ablation review.';
+        'power','Power %','Microscope imaging beam power for mosaic acquisition, in percent.';
+        'zstep','Step (µm)','Maximum distance between mosaic acquisition planes.'};
     for k=1:3
         l=label(right,mosaicSpec{k,2});l.Layout.Row=k+10;l.Layout.Column=1;
-        f=uieditfield(right,'numeric','Tag',['DesignMosaic_' mosaicSpec{k,1}], ...
+        f=uieditfield(right,'numeric','Tag',['DesignMosaic_' mosaicSpec{k,1}],'Tooltip',mosaicSpec{k,3}, ...
             'ValueChangedFcn',@(~,~)safe(@editMosaic));f.Layout.Row=k+10;f.Layout.Column=2;
         mosaicFields.(mosaicSpec{k,1})=f;mosaicLabels.(mosaicSpec{k,1})=l;
     end
-    hint=label(right,'µm');hint.Layout.Row=15;hint.Layout.Column=[1 2];hint.WordWrap='on';
-    depth=uigridlayout(root,[2 3]);depth.Layout.Row=3;depth.Layout.Column=[1 3];depth.RowHeight={28,'1x'};depth.ColumnWidth={18,90,'1x'};depth.BackgroundColor=bg;
-    label(depth,'Z');
+    mosaicFields.zstep.Layout.Row=17;mosaicLabels.zstep.Layout.Row=17;
+    stackTitle=label(right,'Stack');stackTitle.Layout.Row=13;stackTitle.Layout.Column=[1 2];
+    stackCheck=uicheckbox(right,'Text','Enable stack','Value',stackEnabled,'FontColor',fg, ...
+        'Tag','DesignEnableMosaicStack','Tooltip','When off, acquire one plane at the current microscope Z.', ...
+        'ValueChangedFcn',@(~,~)safe(@editMosaic));
+    stackCheck.Layout.Row=14;stackCheck.Layout.Column=[1 2];
+    hint=label(right,'µm');hint.Layout.Row=19;hint.Layout.Column=[1 2];hint.WordWrap='on';
+    depth=uigridlayout(root,[2 3]);depth.Layout.Row=3;depth.Layout.Column=[1 3];depth.RowHeight={28,'1x'};depth.ColumnWidth={48,90,'1x'};depth.BackgroundColor=bg;
+    label(depth,'View Z');
     zedit=uieditfield(depth,'numeric','Value',scene.ViewZ,'ValueChangedFcn',@(src,~)setZ(src.Value),'Tag','DesignZ');
     slider=uislider(depth,'Limits',[-100 100],'Value',max(-100,min(100,scene.ViewZ)), ...
         'ValueChangingFcn',@(~,e)setZ(e.Value),'ValueChangedFcn',@(~,e)setZ(e.Value));
-    slider.Tooltip='View Z only; does not move the microscope.';
+    slider.Tooltip='Browse depths in the scene preview.';
     slider.MajorTicks=[];slider.MinorTicks=[];
-    zedit.Tooltip='View Z (µm)';
+    zedit.Tooltip='Enter the Z depth to display in the scene preview (µm).';
     sectionAx=uiaxes(depth,'Color',bg,'XColor',fg,'YColor',fg,'Tag','DesignXZ');sectionAx.Layout.Row=2;sectionAx.Layout.Column=[1 3];
     sectionAx.YDir='reverse';ylabel(sectionAx,'Z (µm)');hold(sectionAx,'on');disableDefaultInteractivity(sectionAx);
     status=label(root,'Design');status.Tag='DesignStatus';status.Layout.Row=4;status.Layout.Column=[1 3];
@@ -121,14 +165,28 @@ function win=wpOpenDesignWorkspace(app)
             'Name','WP Designer stage marker','TimerFcn',@(~,~)updateStageMarker());
         start(stageTimer);win.DeleteFcn=@(~,~)deleteStageTimer();
     end
+    wpMosaicHardwareTrace('designer_open_return');
 
     function l=label(parent,text),l=uilabel(parent,'Text',text,'FontColor',fg);end
     function safe(action)
+        details=struct('action',func2str(action));
+        wpMosaicHardwareTrace('designer_action_enter',details);
         try
             action();
+            wpMosaicHardwareTrace('designer_action_return',details);
         catch ME
+            details.report=getReport(ME,'extended','hyperlinks','off');
+            wpMosaicHardwareTrace('designer_action_error',details);
             fprintf(2,'%s\n',getReport(ME,'extended','hyperlinks','off'));
-            if isgraphics(win),status.Text=ME.message;uialert(win,ME.message,'Design');end
+            if isgraphics(win)
+                if strcmp(ME.identifier,'WPImaging:MoveFailed')
+                    lines=splitlines(string(ME.message));
+                    status.Text=lines(1);
+                    uialert(win,ME.message,'Mosaic stopped');
+                else
+                    status.Text=ME.message;uialert(win,ME.message,'Design');
+                end
+            end
         end
     end
     function checkpoint()
@@ -284,20 +342,27 @@ function win=wpOpenDesignWorkspace(app)
     function render()
         if ~isgraphics(win)||rendering,return;end
         rendering=true;renderGuard=onCleanup(@finishRender);
-        wpMosaicHardwareTrace('designer_render_enter');
+        callers=dbstack(1);
+        details=struct('mode',mode,'viewZ',scene.ViewZ,'objects',numel(scene.Objects), ...
+            'tiles',numel(scene.Tiles),'show3D',show3D);
+        details.callers=callers;
+        wpMosaicHardwareTrace('designer_render_enter',details);
         if scene.Revision~=lastRevision,dirty=true;lastRevision=scene.Revision;end
         xl=ax.XLim;yl=ax.YLim;cla(ax);cla(sectionAx);hold(ax,'on');hold(sectionAx,'on');
-        if images.Value&&~isempty(scene.Tiles)
+        tileIndices=[];
+        if images.Value&&~show3D&&~isempty(scene.Tiles)
             zs=cellfun(@(t)t.XYZ(3),scene.Tiles);nearest=min(abs(zs-scene.ViewZ));
-            for ti=1:numel(scene.Tiles)
-                t=scene.Tiles{ti};if abs(t.XYZ(3)-scene.ViewZ)>nearest+1e-6,continue;end
-                if show3D,continue;end
+            tileIndices=reshape(find(abs(zs-scene.ViewZ)<=nearest+1e-6),1,[]);
+            for ti=tileIndices
+                t=scene.Tiles{ti};
                 fov=wpDesignTileFOV(t);
                 h=image(ax,'XData',t.XYZ(1)+[-1 1]*fov(1)/2,'YData',t.XYZ(2)+[1 -1]*fov(2)/2, ...
                     'CData',t.Data,'CDataMapping','scaled','HitTest','off');h.PickableParts='none';
             end
             colormap(ax,gray(256));
         end
+        updateHistogram(tileIndices);
+        clearImagesButton.Enable=onoff(~isempty(scene.Tiles));
         for i=1:numel(scene.Objects)
             [v,f]=scene.mesh(i);o=scene.Objects{i};color=accent;if i~=selected,color=[.65 .7 .78];end
             if show3D||ghosts.Value
@@ -332,17 +397,19 @@ function win=wpOpenDesignWorkspace(app)
             patch(sectionAx,'Vertices',v(:,[1 3]),'Faces',f,'FaceColor',color,'FaceAlpha',.08,'EdgeColor','none');
         end
         if ~isempty(mosaicRegion)&&~show3D
-            plan=currentMosaicPlan();tiles=wpBuildChannelMosaic(plan,mosaicValues(3),mosaicValues(4)/100,false,mosaicValues(6));
             r=mosaicRegion;color=[1 .72 .25];
             h=plot(ax,r([1 3 3 1 1]),r([2 2 4 4 2]),'-','Color',color,'LineWidth',2,'Tag','DesignMosaicRegion');
             h.ButtonDownFcn=@(~,~)beginPointer(-1,'mosaic');
-            plot(ax,tiles.XY(:,1),tiles.XY(:,2),'o--','Color',color,'MarkerSize',5,'HitTest','off','Tag','DesignMosaicWaypoints');
-            for ti=1:size(tiles.XY,1)
-                xy=tiles.XY(ti,:);fov=tiles.FOV_um;
-                plot(ax,xy(1)+[-1 1 1 -1 -1]*fov(1)/2,xy(2)+[-1 -1 1 1 -1]*fov(2)/2,':','Color',color,'HitTest','off');
+            if guides.Value
+                plan=currentMosaicPlan();tiles=wpBuildChannelMosaic(plan,mosaicValues(3),plan.Config.TileOverlap,false,mosaicValues(6));
+                plot(ax,tiles.XY(:,1),tiles.XY(:,2),'o--','Color',color,'MarkerSize',5,'HitTest','off','Tag','DesignMosaicWaypoints');
+                for ti=1:size(tiles.XY,1)
+                    xy=tiles.XY(ti,:);fov=tiles.FOV_um;
+                    plot(ax,xy(1)+[-1 1 1 -1 -1]*fov(1)/2,xy(2)+[-1 -1 1 1 -1]*fov(2)/2,':','Color',color,'HitTest','off','Tag','DesignMosaicTileOutline');
+                end
+                text(ax,r(1),r(4),sprintf('Mosaic · tiles: %d · Z planes: %d',size(tiles.XY,1),numel(tiles.Z{1})), ...
+                    'Color',color,'VerticalAlignment','bottom','HitTest','off');
             end
-            text(ax,r(1),r(4),sprintf('Mosaic · tiles: %d · Z planes: %d',size(tiles.XY,1),numel(tiles.Z{1})), ...
-                'Color',color,'VerticalAlignment','bottom','HitTest','off');
         end
         stageMarker=plot(ax,NaN,NaN,'+','Color',[.35 1 .45],'MarkerSize',14,'LineWidth',2,'HitTest','off','Tag','DesignStageMarker');
         stageOutline=plot(ax,NaN,NaN,'-','Color',[.35 1 .45],'HitTest','off');updateStageMarker();
@@ -359,18 +426,103 @@ function win=wpOpenDesignWorkspace(app)
         n=numel(scene.Objects);objects.ItemsData={};objects.Items=cellfun(@(o)o.Name,scene.Objects,'UniformOutput',false);
         objects.ItemsData=arrayfun(@num2str,1:n,'UniformOutput',false);
         if selected>0&&selected<=n,objects.Value=num2str(selected);end
+        wpMosaicHardwareTrace('designer_inspector_enter');
         syncInspector();zedit.Value=scene.ViewZ;updateSlider();
         % Flush graphics without dispatching hover/timer/acquisition callbacks
         % against the workspace while its axes are being rebuilt.
-        setappdata(win,'Dirty',dirty);drawnow limitrate nocallbacks;
+        setappdata(win,'Dirty',dirty);
+        wpMosaicHardwareTrace('designer_render_flush_enter');
+        drawnow limitrate nocallbacks;
         wpMosaicHardwareTrace('designer_render_return');
+    end
+    function updateHistogram(tileIndices)
+        key={scene.Revision,tileIndices};
+        if ~isequal(key,histogramKey)
+            histogramKey=key;
+            samples=cell(1,numel(tileIndices));
+            for j=1:numel(tileIndices)
+                tile=scene.Tiles{tileIndices(j)}.Data;
+                if ismatrix(tile)&&~isempty(tile)
+                    stride=max(1,floor(numel(tile)/4096));
+                    values=double(tile(1:stride:end));
+                    samples{j}=reshape(values(isfinite(values)),1,[]);
+                end
+            end
+            values=[samples{:}];counts=[];edges=[];
+            cla(histogramAx);hold(histogramAx,'on');
+            if ~isempty(values)
+                [counts,edges]=histcounts(values,256);
+                centers=(edges(1:end-1)+edges(2:end))/2;
+                stairs(histogramAx,centers,log1p(counts),'Color',accent);
+                histogramAx.XLim=[edges(1) edges(end)];
+                blackLine=xline(histogramAx,edges(1),'--','Color',[.55 .55 .55]);
+                whiteLine=xline(histogramAx,edges(end),'--','Color',[1 1 1]);
+            end
+        end
+        enabled=onoff(~isempty(counts));
+        black.Enable=enabled;white.Enable=enabled;autoContrast.Enable=enabled;
+        if isempty(counts),return;end
+        if isempty(contrast)
+            cumulative=cumsum(counts);
+            lo=edges(find(cumulative>=.05*cumulative(end),1));
+            hi=edges(find(cumulative>=.95*cumulative(end),1)+1);
+            ax.CLim=[lo hi];
+        else
+            ax.CLim=contrast;
+        end
+        showContrast(ax.CLim);
+    end
+    function showContrast(limits)
+        black.Value=limits(1);white.Value=limits(2);
+        blackLine.Value=limits(1);whiteLine.Value=limits(2);
+        extent=[min(edges(1),limits(1)) max(edges(end),limits(2))];
+        margin=.025*diff(extent);
+        histogramAx.XLim=extent+[-margin margin];
+    end
+    function editContrast()
+        limits=[black.Value white.Value];
+        if any(~isfinite(limits))||limits(1)>=limits(2)
+            showContrast(ax.CLim);status.Text='Black level must be below white level.';return;
+        end
+        contrast=limits;ax.CLim=contrast;showContrast(contrast);
+    end
+    function applyAutoContrast()
+        if isempty(counts),return;end
+        tileIndices=histogramKey{2};
+        pixels=cell(1,numel(tileIndices));
+        for j=1:numel(tileIndices)
+            tile=scene.Tiles{tileIndices(j)}.Data;
+            if ismatrix(tile)&&~isempty(tile)
+                pixels{j}=reshape(double(tile(isfinite(tile))),1,[]);
+            end
+        end
+        values=[pixels{:}];
+        limits=prctile(values,[5 95]);
+        if limits(1)==limits(2)
+            limits=[min(values) max(values)];
+            if limits(1)==limits(2),limits=edges([1 end]);end
+        end
+        contrast=limits;ax.CLim=contrast;showContrast(contrast);
+    end
+    function clearImages()
+        if isempty(scene.Tiles),return;end
+        if connected&&isequal(getappdata(app.UIFigure,'WPStageScanActive'),true)
+            error('WPDesign:Busy','Wait for the current WP workflow to finish before clearing images.');
+        end
+        checkpoint();
+        scene.Tiles={};scene.touch();render();
+        status.Text='Images cleared';
     end
     function finishRender()
         rendering=false;
     end
     function syncInspector()
         ids=fieldnames(fields);
-        rows=repmat({0},1,15);rows{1}=28;rows{14}='1x';rows{15}=38;
+        rows=repmat({0},1,19);rows{1}=28;rows{18}='1x';rows{19}=38;
+        stackTitle.Visible='off';stackCheck.Visible='off';
+        fields.bottom.Layout.Row=9;fieldLabels.bottom.Layout.Row=9;
+        fields.top.Layout.Row=10;fieldLabels.top.Layout.Row=10;
+        fields.bottom.Enable='on';fields.top.Enable='on';
         circleFill.Visible='off';circleStroke.Visible='off';strokeWidth.Visible='off';strokeLabel.Visible='off';
         for mi=1:3
             mosaicFields.(mosaicSpec{mi,1}).Visible='off';mosaicLabels.(mosaicSpec{mi,1}).Visible='off';
@@ -382,19 +534,37 @@ function win=wpOpenDesignWorkspace(app)
         name.Enable='off';name.Value='';
         if mosaicSelected
             name.Value='Mosaic';
+            stackTitle.Visible='on';stackCheck.Visible='on';stackCheck.Value=stackEnabled;
+            rows(13:14)={22,28};
+            fields.bottom.Layout.Row=15;fieldLabels.bottom.Layout.Row=15;
+            fields.top.Layout.Row=16;fieldLabels.top.Layout.Row=16;
+            fields.bottom.Enable=onoff(stackEnabled);fields.top.Enable=onoff(stackEnabled);
+            mosaicFields.zstep.Enable=onoff(stackEnabled);
             keys={'ax','ay','bx','by','bottom','top','diameter'};
-            labels={'X min','Y min','X max','Y max','Z min','Z max','Zoom'};
+            labels={'X min','Y min','X max','Y max','Z limit 1','Z limit 2','Zoom'};
+            tips={'Minimum X of the mosaic region (µm).','Minimum Y of the mosaic region (µm).', ...
+                'Maximum X of the mosaic region (µm).','Maximum Y of the mosaic region (µm).', ...
+                'First stack endpoint (µm), in either order.','Second stack endpoint (µm), in either order.', ...
+                'Microscope scan zoom used for mosaic acquisition.'};
             r=mosaicRegion;if isempty(r),r=[ax.XLim(1) ax.YLim(1) ax.XLim(2) ax.YLim(2)];end
             values=[r mosaicValues(1:3)];
             for j=1:numel(keys)
                 f=fields.(keys{j});f.Value=values(j);f.Visible='on';rows{f.Layout.Row}=28;
+                f.Tooltip=tips{j};
                 fieldLabels.(keys{j}).Text=labels{j};fieldLabels.(keys{j}).Visible='on';
             end
+            mosaicFields.overlap.Layout.Row=11;mosaicLabels.overlap.Layout.Row=11;
             for mi=1:3
                 f=mosaicFields.(mosaicSpec{mi,1});f.Value=mosaicValues(mi+3);f.Visible='on';
-                mosaicLabels.(mosaicSpec{mi,1}).Visible='on';rows{mi+10}=28;
+                mosaicLabels.(mosaicSpec{mi,1}).Visible='on';rows{f.Layout.Row}=28;
             end
-            right.RowHeight=rows;hint.Text='Draw two corners · equal Z = one plane';return;
+            right.RowHeight=rows;
+            if stackEnabled
+                hint.Text='Enter the Z limits in either order.';
+            else
+                hint.Text='Acquire at the current microscope Z.';
+            end
+            return;
         end
         hint.Text='µm';
         for j=1:size(spec,1),fieldLabels.(spec{j,1}).Text=spec{j,2};end
@@ -403,25 +573,44 @@ function win=wpOpenDesignWorkspace(app)
         fieldLabels.ax.Text='A X';fieldLabels.ay.Text='A Y';
         if strcmp(o.Kind,'channel')
             values=[o.Points(1,:) o.Points(2,:) o.Diameter];keys={'ax','ay','az','bx','by','bz','diameter'};
+            tips={'Endpoint A X coordinate (µm).','Endpoint A Y coordinate (µm).','Endpoint A depth (µm).', ...
+                'Endpoint B X coordinate (µm).','Endpoint B Y coordinate (µm).','Endpoint B depth (µm).', ...
+                'Channel diameter (µm).'};
         elseif strcmp(o.Kind,'circle')
             fieldLabels.ax.Text='X';fieldLabels.ay.Text='Y';
             values=[o.Points(1:2) o.Diameter o.ZRange];keys={'ax','ay','diameter','bottom','top'};
+            tips={'Circle center X coordinate (µm).','Circle center Y coordinate (µm).','Circle diameter (µm).', ...
+                'Minimum circle depth (µm).','Maximum circle depth (µm).'};
             circleFill.Visible='on';circleStroke.Visible='on';strokeWidth.Visible='on';strokeLabel.Visible='on';
             circleFill.Value=o.FillEnabled;circleStroke.Value=o.StrokeEnabled;strokeWidth.Value=o.StrokeWidth_um;
             strokeWidth.Enable=onoff(o.StrokeEnabled);rows(11:13)={28,28,28};
         else
+            if strcmp(o.Kind,'polygon')
+                circleFill.Visible='on';circleFill.Value=isfield(o,'FillEnabled')&&o.FillEnabled;rows{11}=28;
+            end
             [v,~]=scene.mesh(selected);values=[min(v(:,3)) max(v(:,3))];keys={'bottom','top'};
+            tips={'Minimum object depth (µm).','Maximum object depth (µm).'};
         end
         for j=1:numel(keys)
             fields.(keys{j}).Value=values(j);fields.(keys{j}).Visible='on';fieldLabels.(keys{j}).Visible='on';
+            fields.(keys{j}).Tooltip=tips{j};
             rows{fields.(keys{j}).Layout.Row}=28;
         end
+        mosaicFields.overlap.Layout.Row=14;mosaicLabels.overlap.Layout.Row=14;
+        mosaicFields.overlap.Value=mosaicValues(4);
+        mosaicFields.overlap.Visible='on';mosaicLabels.overlap.Visible='on';rows{14}=28;
         right.RowHeight=rows;
     end
     function rename(),if selected<1,return;end;checkpoint();scene.Objects{selected}.Name=name.Value;scene.touch();render();end
     function editStyle()
         if selected<1,return;end
-        checkpoint();scene.setCircleStyle(selected,circleFill.Value,circleStroke.Value,strokeWidth.Value);render();
+        checkpoint();
+        if strcmp(scene.Objects{selected}.Kind,'polygon')
+            scene.setPolygonFill(selected,circleFill.Value);
+        else
+            scene.setCircleStyle(selected,circleFill.Value,circleStroke.Value,strokeWidth.Value);
+        end
+        render();
     end
     function editGeometry()
         if mosaicSelected,editMosaic();return;end
@@ -474,7 +663,10 @@ function win=wpOpenDesignWorkspace(app)
         points=zeros(0,3);
         for i=1:numel(scene.Objects),v=scene.mesh(i);points=[points;v];end %#ok<AGROW>
         for i=1:numel(scene.Tiles),t=scene.Tiles{i};fov=wpDesignTileFOV(t);points=[points;t.XYZ+[-fov/2 0];t.XYZ+[fov/2 0]];end %#ok<AGROW>
-        if ~isempty(mosaicRegion),points=[points;mosaicRegion(1:2) mosaicValues(1);mosaicRegion(3:4) mosaicValues(2)];end
+        if ~isempty(mosaicRegion)
+            limits=mosaicZLimits(mosaicValues,stackEnabled,scene.ViewZ);
+            points=[points;mosaicRegion(1:2) limits(1);mosaicRegion(3:4) limits(2)];
+        end
         if isempty(points)&&all(isfinite(stageXY))
             fov=wpImagingFOV(mosaicValues(3));points=[stageXY-fov scene.ViewZ;stageXY+fov scene.ViewZ];
         end
@@ -516,17 +708,18 @@ function win=wpOpenDesignWorkspace(app)
     end
     function saveScene()
         [file,folder]=uiputfile('*.mat','Save scene','scene.mat');if isequal(file,0),return;end
-        designScene=scene.snapshot();designMosaic=struct('Region',mosaicRegion,'Values',mosaicValues);
+        designScene=scene.snapshot();designMosaic=mosaicSettings();
         save(fullfile(folder,file),'designScene','designMosaic','-v7.3');dirty=false;status.Text='Saved';
     end
     function loadScene()
         if ~discardChanges(),return;end
         [file,folder]=uigetfile('*.mat','Open scene');if isequal(file,0),return;end
         value=load(fullfile(folder,file));if ~isfield(value,'designScene'),error('WPDesign:Scene','No design scene in this file.');end
-        mosaicRegion=[];mosaicSelected=false;
-        if isfield(value,'designMosaic')&&~isempty(value.designMosaic.Region)
-            m=value.designMosaic;wpBuildDesignMosaicPlan(m.Region,m.Values(1:2),m.Values(3),m.Values(4)/100,m.Values(5),m.Values(6));
-            mosaicRegion=m.Region;mosaicValues=m.Values;saveMosaicSettings();
+        mosaicRegion=[];mosaicSelected=false;stackEnabled=false;
+        if isfield(value,'designMosaic')
+            m=value.designMosaic;[v,enabled]=readMosaicValues(m);
+            if ~isempty(m.Region),buildMosaicPlan(m.Region,v,enabled,scene.ViewZ);end
+            mosaicRegion=m.Region;mosaicValues=v;stackEnabled=enabled;mosaicSelected=~isempty(m.Region);saveMosaicSettings();
         end
         checkpoint();scene.restore(value.designScene);lastRevision=scene.Revision;selected=0;dirty=false;render();fitView();status.Text='Opened';
     end
@@ -550,8 +743,9 @@ function win=wpOpenDesignWorkspace(app)
         if isempty(mosaicRegion)
             tool.Value='Mosaic';changeTool();return;
         end
-        plan=currentMosaicPlan();
-        plan.Config.PreserveZ=diff(mosaicValues(1:2))==0&&abs(wpGetTrackedZ(app)-mosaicValues(1))<=.01;
+        currentZ=wpGetTrackedZ(app);
+        plan=buildMosaicPlan(mosaicRegion,mosaicValues,stackEnabled,currentZ);
+        plan.Config.PreserveZ=plan.A(3)==plan.B(3)&&abs(currentZ-plan.A(3))<=.01;
         checkpoint();
         progress=uiprogressdlg(win,'Title','Grabbing mosaic','Message','Preparing acquisition…','Cancelable','on');
         mosaicButton.Enable='off';
@@ -560,7 +754,7 @@ function win=wpOpenDesignWorkspace(app)
         if isempty(saveRoot),saveRoot='';end
         manifest=wpRunChannelMosaic(app,plan,'capture',@cancelled,@updateMosaic,false,saveRoot);
         images.Value=true;show3D=false;viewButton.Text='3D';disableDefaultInteractivity(ax);
-        scene.ViewZ=mosaicValues(2);dirty=true;render();fitView();
+        scene.ViewZ=plan.B(3);dirty=true;render();fitView();
         status.Text=sprintf('Captured mosaic · %d tiles · one GRAB',numel(manifest.captures));
         clear guard;
         function tf=cancelled()
@@ -568,38 +762,88 @@ function win=wpOpenDesignWorkspace(app)
             if ~tf,tf=progress.CancelRequested;end
         end
         function updateMosaic(r)
+            details=struct('tile',r.tile,'layer',r.layer,'hasCapture',isfield(r,'capture'));
+            wpMosaicHardwareTrace('designer_mosaic_progress_enter',details);
             if isfield(r,'capture'),wpDesignAcceptCapture(app,r.capture,'design-mosaic');end
             if isvalid(progress)
                 progress.Value=min(1,((r.tile-1)*r.layers+r.layer)/(r.tiles*r.layers));
                 progress.Message=sprintf('Tile %d / %d · plane %d / %d',r.tile,r.tiles,r.layer,r.layers);
             end
-            drawnow;
+            wpMosaicHardwareTrace('designer_mosaic_progress_flush_enter',details);
+            % The acquisition wait loop services UI events between tile checks.
+            drawnow limitrate nocallbacks;
+            wpMosaicHardwareTrace('designer_mosaic_progress_return',details);
         end
     end
     function plan=currentMosaicPlan()
-        plan=wpBuildDesignMosaicPlan(mosaicRegion,mosaicValues(1:2),mosaicValues(3),mosaicValues(4)/100,mosaicValues(5),mosaicValues(6));
+        plan=buildMosaicPlan(mosaicRegion,mosaicValues,stackEnabled,scene.ViewZ);
+    end
+    function plan=buildMosaicPlan(region,values,enabled,currentZ)
+        zstep=5;
+        if enabled,zstep=values(6);end
+        limits=mosaicZLimits(values,enabled,currentZ);
+        plan=wpBuildDesignMosaicPlan(region,limits,values(3),values(4),values(5),zstep,true);
+    end
+    function limits=mosaicZLimits(values,enabled,currentZ)
+        limits=[currentZ currentZ];
+        if enabled,limits=sort(values(1:2));end
     end
     function setMosaicRegion(region)
-        wpBuildDesignMosaicPlan(region,mosaicValues(1:2),mosaicValues(3),mosaicValues(4)/100,mosaicValues(5),mosaicValues(6));
+        buildMosaicPlan(region,mosaicValues,stackEnabled,scene.ViewZ);
         mosaicRegion=region(:).';mosaicSelected=true;selected=0;dirty=true;saveMosaicSettings();render();
     end
     function editMosaic()
+        if ~mosaicSelected
+            try
+                setTileOverlap(mosaicFields.overlap.Value);
+            catch ME
+                render();rethrow(ME);
+            end
+            return;
+        end
         r=[fields.ax.Value fields.ay.Value fields.bx.Value fields.by.Value];
         v=[fields.bottom.Value fields.top.Value fields.diameter.Value mosaicFields.overlap.Value mosaicFields.power.Value mosaicFields.zstep.Value];
         try
-            wpBuildDesignMosaicPlan(r,v(1:2),v(3),v(4)/100,v(5),v(6));
+            if v(4)~=mosaicValues(4),validateTileOverlap(v(4));end
+            buildMosaicPlan(r,v,stackCheck.Value,scene.ViewZ);
         catch ME
             render();rethrow(ME);
         end
-        mosaicRegion=r;mosaicValues=v;dirty=true;saveMosaicSettings();render();
+        mosaicRegion=r;mosaicValues=v;stackEnabled=stackCheck.Value;dirty=true;saveMosaicSettings();render();
     end
-    function setMosaicSettings(region,values)
-        wpBuildDesignMosaicPlan(region,values(1:2),values(3),values(4)/100,values(5),values(6));
-        mosaicValues=values(:).';setMosaicRegion(region);
+    function setMosaicSettings(region,values,enabled)
+        if nargin<3,enabled=values(1)~=values(2);end
+        buildMosaicPlan(region,values,enabled,scene.ViewZ);
+        mosaicValues=values(:).';stackEnabled=enabled;setMosaicRegion(region);
     end
     function saveMosaicSettings()
-        settings=struct('Region',mosaicRegion,'Values',mosaicValues);setappdata(win,'MosaicSettings',settings);
+        settings=mosaicSettings();setappdata(win,'MosaicSettings',settings);
         if connected,setappdata(app.UIFigure,'WPDesignMosaicSettings',settings);end
+        contourReviews=contourReviews(isgraphics(contourReviews));
+        for reviewWindow=contourReviews
+            syncOverlap=getappdata(reviewWindow,'SyncTileOverlap');syncOverlap(mosaicValues(4));
+        end
+    end
+    function setTileOverlap(value)
+        if ~isgraphics(win),return;end
+        validateTileOverlap(value);
+        v=mosaicValues;v(4)=value;
+        if ~isempty(mosaicRegion),buildMosaicPlan(mosaicRegion,v,stackEnabled,scene.ViewZ);end
+        mosaicValues=v;dirty=true;saveMosaicSettings();render();
+    end
+    function validateTileOverlap(value)
+        validateattributes(value,{'numeric'},{'scalar','real','finite','>=',0,'<',wpAblationFOV()-10});
+    end
+    function settings=mosaicSettings()
+        settings=struct('Region',mosaicRegion,'Values',mosaicValues,'OverlapUnit','um','StackEnabled',stackEnabled);
+    end
+    function [values,enabled]=readMosaicValues(settings)
+        values=settings.Values;
+        if ~isfield(settings,'OverlapUnit')
+            values(4)=values(4)/100*min(wpImagingFOV(values(3)));
+        end
+        enabled=values(1)~=values(2);
+        if isfield(settings,'StackEnabled'),enabled=settings.StackEnabled;end
     end
     function updateStageMarker()
         if ~isgraphics(win)||~isgraphics(stageMarker)||~isgraphics(stageOutline)||~isgraphics(stageLabel),return;end
@@ -624,10 +868,10 @@ function win=wpOpenDesignWorkspace(app)
         if ~isempty(stageTimer)&&isvalid(stageTimer),stop(stageTimer);delete(stageTimer);end
     end
     function review()
-        if selected<1,error('WPDesign:Selection','Select an object.');end
+        if isempty(scene.Objects),error('WPDesign:Selection','Add an object to the scene.');end
         reviewApp=[];if connected,reviewApp=app;end
-        wpOpenDesignContourReview(reviewApp,scene,selected);
-        status.Text='Contour review opened';
+        contourReviews(end+1)=wpOpenDesignContourReview(reviewApp,scene,1:numel(scene.Objects),[],mosaicValues(4),@setTileOverlap);
+        status.Text='Ablation review opened';
     end
     function tf=discardChanges()
         tf=true;if ~dirty,return;end
@@ -635,10 +879,15 @@ function win=wpOpenDesignWorkspace(app)
         tf=strcmp(choice,'Discard');
     end
     function closeWindow(~,~)
-        if ~discardChanges(),return;end
+        wpMosaicHardwareTrace('designer_close_enter');
+        if ~discardChanges()
+            wpMosaicHardwareTrace('designer_close_cancelled');
+            return;
+        end
         if connected&&isgraphics(app.UIFigure),setappdata(app.UIFigure,'WPDesignRefresh',[]);end
         if connected&&isvalid(parentListener),delete(parentListener);end
         delete(win);
+        wpMosaicHardwareTrace('designer_close_return');
     end
 end
 function value=onoff(tf),if tf,value='on';else,value='off';end,end

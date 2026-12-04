@@ -6,7 +6,9 @@ function result=wpRunChannelWorkflow(app,plan,cancelled,progress)
     result=struct('runId',plan.Config.RunId);
     ctx=wpEnsureDailyExperimentFolder('Create',true);folder=fullfile(ctx.dayDir,'log');if ~isfolder(folder),mkdir(folder);end
     file=fullfile(folder,['channel-' plan.Config.RunId '-workflow.mat']);
-    result.status='running';result.plan=plan;save(file,'result');
+    result.status='running';
+    result.planSummary=struct('A',plan.A,'B',plan.B,'tiles',numel(plan.Tiles),'segments',plan.Segments);
+    save(file,'result');
     try
         wpExecuteChannelWorkflow(plan.Config,@runPhase,cancelled);
         result.status='completed';save(file,'result');
@@ -14,8 +16,12 @@ function result=wpRunChannelWorkflow(app,plan,cancelled,progress)
         result.status='failed';result.error=ME.message;save(file,'result');rethrow(ME);
     end
     function runPhase(phase)
-        if strcmp(phase,'ablation'),result.ablation=wpRunChannelPlan(app,plan,cancelled,progress,true);
-        else,result.(phase)=wpRunChannelMosaic(app,plan,phase,cancelled,progress,true);end
+        if strcmp(phase,'ablation')
+            run=wpRunChannelPlan(app,plan,cancelled,progress,true);
+            result.ablation=struct('status',run.status,'logFile',run.logFile);
+        else
+            result.(phase)=wpRunChannelMosaic(app,plan,phase,cancelled,progress,true);
+        end
         save(file,'result');
     end
 end

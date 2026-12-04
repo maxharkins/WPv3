@@ -12,7 +12,7 @@ function SIEnv(workspaceName)
 % Usage:
 %   setScanimage()               % Defaults to "original"
 %   setScanimage("original")
-%   setScanimage("harkins")
+%   setScanimage("harkins")      % Starts ScanImage with the RapidZ MDF and MaxHarkins settings
 
 if nargin < 1
     workspaceName = "original";
@@ -23,13 +23,14 @@ scanImageRoot = "C:\Program Files\Vidrio\SI-Premium_2023.0.0_(2023-08-31)_30d238
 maxDocsRoot   = "C:\Users\SCIENTIFICA\Documents\MaxHarkins";
 labBoxRoot    = "C:\Users\SCIENTIFICA\Box\Zhang&Brown";
 wpv3Root      = "C:\Users\SCIENTIFICA\Documents\MaxHarkins\WPv3";
+sandboxRoot   = fullfile(char(maxDocsRoot), 'ScanImage (Sandbox)');
 
 
 % Suppress expected warnings when removing paths that are not currently set.
 warning('off', 'MATLAB:rmpath:DirNotFound');
 cleanupObj = onCleanup(@() warning('on', 'MATLAB:rmpath:DirNotFound')); %#ok<NASGU>
 
-rmpath(genpath("C:\Users\SCIENTIFICA\Documents\MaxHarkins\ScanImage (Sandbox)")) %TODO fix
+rmpath(genpath(sandboxRoot));
 
 switch lower(string(workspaceName))
     case "original"
@@ -50,6 +51,18 @@ switch lower(string(workspaceName))
 
         % Remove ScanImage install tree from path to avoid function conflicts.
         rmpath(genpath(scanImageRoot));
+        addpath(sandboxRoot, '-begin');
+
+        if dabs.resources.ResourceStore.isInstantiated()
+            resourceStore = dabs.resources.ResourceStore();
+            assert(isempty(resourceStore.filterByClass('scanimage.SI')), ...
+                'setScanimage:AlreadyRunning', 'Close ScanImage before starting the Harkins workspace.');
+        end
+
+        mdfDir = fullfile(sandboxRoot, 'WayPoint MDFs');
+        cfgFile = fullfile(mdfDir, 'MaxHarkins.cfg');
+        assert(isfile(cfgFile), 'setScanimage:MissingConfig', ...
+            'ScanImage configuration file not found: %s', cfgFile);
 
         % Ensure today's experiment folder tree exists for logging/export.
         try
@@ -57,6 +70,15 @@ switch lower(string(workspaceName))
             fprintf('[SIEnv] Daily experiment folder ready: %s\n', ctx.dayDir);
         catch ME
             warning('[SIEnv] Could not prepare daily experiment folder: %s', ME.message);
+        end
+
+        [hSI, hSICtl] = scanimage(fullfile(mdfDir, 'MP2000_2023_RapidZ.m'), ...
+            fullfile(mdfDir, 'MaxHarkins.usr'));
+        assert(~isempty(hSI) && ~isempty(hSICtl), 'setScanimage:StartupFailed', ...
+            'ScanImage startup failed. See the preceding ScanImage error for details.');
+        configSaver = hSI.hConfigurationSaver;
+        if ~strcmpi(configSaver.cfgFilename, cfgFile)
+            configSaver.cfgLoadConfig(cfgFile);
         end
 
     otherwise

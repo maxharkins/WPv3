@@ -12,6 +12,11 @@ function testChannelZReference()
     motors.ReadbackDelayQueries=3;calls=motors.MoveCalls;
     assert(wpMoveTrackedZ(app,120)==120,'Delayed readback aborted the move');
     assert(motors.MoveCalls==calls+1,'Delayed readback replayed the move');
+    motors.ReadbackDelayQueries=3;calls=motors.MoveCalls;
+    [z,timing]=wpMoveTrackedZ(app,119,true);
+    assert(z==119,'Async move returned before verified arrival');
+    assert(timing.finalReadback_s>=.1,'Delayed verification was not included in the final readback timer');
+    assert(isequal(motors.LastAsync,true)&&motors.MoveCalls==calls+1,'Async move was not dispatched exactly once');
     assert(isempty(motors.LastQueryArgs)&&motors.QueryCalls>3,'Z query must use ScanImage''s no-argument API');
     motors.ReadbackDelayQueries=Inf;calls=motors.MoveCalls;
     try

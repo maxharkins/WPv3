@@ -68,8 +68,9 @@ level channel; different depths tilt the centerline. Controller reconnection
 invalidates the mark sessions and requires recapturing both points.
 
 The geometry is a circular 3-D cylinder with perpendicular flat end caps. The
-planner uses zoom2microns at the current ScanImage zoom, splits long channels
-into overlapping stage tiles, and rasterizes horizontal Z slices. Diameter
+planner uses the calibrated central galvo field at zoom 1.3, splits long channels
+into overlapping stage tiles, and rasterizes horizontal Z slices. Playback
+commands galvo angles directly and leaves the ScanImage imaging zoom alone. Diameter
 must fit within the FOV with a 10 um margin. Beam overlap controls raster/sample
 spacing; tile overlap controls repeated coverage at tile seams. Overlap regions
 receive repeated exposure, so power and dwell must be chosen accordingly.

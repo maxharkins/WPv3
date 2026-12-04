@@ -8,6 +8,9 @@ classdef WPMosaicSliceQueue < handle
         Phase='created'
         Pending={}
     end
+    properties (Access=private)
+        Servicing=false
+    end
     methods
         function obj=WPMosaicSliceQueue(stack,numSlices)
             obj.Stack=stack;obj.NumSlices=numSlices;
@@ -25,6 +28,17 @@ classdef WPMosaicSliceQueue < handle
         function defer(obj,continuation)
             obj.Phase='continuation_enqueue_enter';obj.Continuation=continuation;
             obj.Phase='continuation_enqueue_return';
+        end
+        function guard=beginService(obj)
+            guard=[];
+            if obj.Servicing,return;end
+            obj.Servicing=true;
+            guard=onCleanup(@()obj.endService());
+        end
+    end
+    methods (Access=private)
+        function endService(obj)
+            obj.Servicing=false;
         end
     end
 end

@@ -5,14 +5,20 @@ classdef MosaicMemoryStageClient < handle
             'session','memory-test','sequence',1)
         TelemetryRecoveryCount=0
         Counter=0
+        MoveAttempts=0
+        StaleAtAttempt=NaN
         Pending=''
         Target=[0 0]
     end
     methods
         function state=waitForFresh(obj,varargin),state=obj.Latest;end
-        function tf=isFresh(~),tf=true;end
+        function [tf,state]=isFresh(obj,varargin),tf=true;state=obj.Latest;end
         function assertReady(obj),assert(~obj.Latest.moving);end
         function id=moveAbsolute(obj,xy,varargin)
+            obj.MoveAttempts=obj.MoveAttempts+1;
+            if obj.MoveAttempts==obj.StaleAtAttempt
+                error('WPStage:Stale','Simulated stale telemetry before command submission.');
+            end
             obj.Counter=obj.Counter+1;id=num2str(obj.Counter);obj.Pending=id;
             obj.Target=xy;obj.Latest.active_id=id;obj.Latest.moving=true;
         end

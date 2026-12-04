@@ -33,11 +33,16 @@ function wpResumeNativeMosaicSlice(stack,si)
     wpMosaicContinuation('snapshot',stack); % Measured metadata before trigger, outside DAQ callback.
     wpMosaicHardwareTrace('position_snapshot_end');
     if stack.closeShutterBetweenSlices
-        si.hScan2D.startShuttersTransition(true);si.hScan2D.waitShuttersTransitionComplete();
+        wpMosaicHardwareTrace('native_shutter_open_begin');
+        si.hScan2D.startShuttersTransition(true);
+        wpMosaicHardwareTrace('native_shutter_wait_begin');
+        si.hScan2D.waitShuttersTransitionComplete();
+        wpMosaicHardwareTrace('native_shutter_wait_return');
     end
     if si.active
         wpMosaicHardwareTrace('software_trigger_begin');
         si.hScan2D.trigIssueSoftwareAcq();
         wpMosaicHardwareTrace('software_trigger_return');
     end
+    wpMosaicHardwareTrace('native_resume_return');
 end

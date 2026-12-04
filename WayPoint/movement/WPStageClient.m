@@ -72,22 +72,41 @@ classdef WPStageClient < handle
             if obj.Deleting, return; end
             if strcmp(kind,'receive'), obj.ioTick(); else, obj.maintenance(); end
         end
-        function tf = isFresh(obj,maxAgeMs)
+        function [tf,state] = isFresh(obj,maxAgeMs,trace)
             if nargin < 2, maxAgeMs = 500; end % Strict default for control/scan gating.
-            tf = ~isempty(obj.Socket) && ~isempty(fieldnames(obj.Latest)) && ...
-                toc(obj.Clock)-obj.LastStateAt < maxAgeMs/1000 && ...
-                obj.Latest.connected && obj.Latest.valid;
-            if tf
-                tf = 1000*(toc(obj.Clock)-obj.LastStateAt)+ ...
-                    max(obj.Latest.position_age_ms,obj.Latest.status_age_ms) < maxAgeMs;
-            end
+            % Return the same value snapshot whose freshness was evaluated.
+            % Avoid chained handle/struct reads across successive checks.
+            if nargin>=3,trace('stage_fresh_socket_read_begin');end
+            hasSocket=~isempty(obj.Socket);
+            if nargin>=3,trace('stage_fresh_snapshot_read_begin');end
+            state=obj.Latest;
+            tf=false;
+            if ~hasSocket||isempty(fieldnames(state)),return;end
+            if nargin>=3,trace('stage_fresh_state_clock_read_begin');end
+            clock=obj.Clock;
+            if nargin>=3,trace('stage_fresh_state_timestamp_read_begin');end
+            stateAt=obj.LastStateAt;
+            if toc(clock)-stateAt>=maxAgeMs/1000,return;end
+            if nargin>=3,trace('stage_fresh_connected_read_begin');end
+            if ~state.connected,return;end
+            if nargin>=3,trace('stage_fresh_valid_read_begin');end
+            if ~state.valid,return;end
+            if nargin>=3,trace('stage_fresh_position_age_read_begin');end
+            positionAge=state.position_age_ms;
+            if nargin>=3,trace('stage_fresh_status_age_read_begin');end
+            statusAge=state.status_age_ms;
+            tf=1000*(toc(clock)-stateAt)+max(positionAge,statusAge)<maxAgeMs;
+            if nargin>=3,trace('stage_fresh_age_check_return');end
         end
         function tf = isConnected(obj)
             tf = ~isempty(obj.Socket) && obj.Socket.Connected;
         end
-        function id = moveAbsolute(obj, xy, settleMs)
+        function id = moveAbsolute(obj, xy, settleMs, trace)
             if nargin < 3, settleMs = 100; end
-            id = obj.move('ABS', xy, settleMs);
+            if nargin < 4, trace = @(~)[]; end
+            trace('stage_absolute_enter');
+            id = obj.move('ABS', xy, settleMs, trace);
+            trace('stage_absolute_return');
         end
         function id = moveRelative(obj, xy, settleMs)
             if nargin < 3, settleMs = 100; end
@@ -165,24 +184,41 @@ classdef WPStageClient < handle
                 pause(.02);
             end
         end
-        function assertReady(obj)
-            obj.pump();
-            if ~obj.isFresh() || ~isequal(obj.Latest.moving,false) || ~isempty(obj.PendingMove) || ...
-                    (~obj.JogDispatching && ~isempty(obj.JogQueue))
+        function state=assertReady(obj,trace)
+            if nargin < 2, trace = @(~)[]; end
+            trace('stage_ready_pump_begin');
+            obj.pump(trace);
+            trace('stage_ready_freshness_check_begin');
+            [fresh,state]=obj.isFresh(500,trace);
+            if ~fresh
+                error('WPStage:Stale','Stage telemetry is stale. No move was sent.');
+            end
+            trace('stage_ready_moving_check_begin');
+            if ~isequal(state.moving,false)
                 error('WPStage:NotReady','Stage is busy or telemetry is stale. Wait for the current move to finish and try again.');
             end
-            if ~isempty(obj.Latest.limit_bits) && obj.Latest.limit_bits ~= 0
+            trace('stage_ready_pending_move_check_begin');
+            if ~isempty(obj.PendingMove) || (~obj.JogDispatching && ~isempty(obj.JogQueue))
+                error('WPStage:NotReady','Stage is busy or telemetry is stale. Wait for the current move to finish and try again.');
+            end
+            trace('stage_ready_limit_check_begin');
+            limits=state.limit_bits;
+            if ~isempty(limits) && limits ~= 0
                 error('WPStage:Limit','A stage hardware limit is active.');
             end
+            trace('stage_ready_return');
         end
-        function pump(obj)
+        function pump(obj,trace)
             if obj.Pumping || isempty(obj.Socket) || obj.Deleting, return; end
             obj.Pumping = true;
             guard = onCleanup(@()obj.finishPump());
             try
+                if nargin>=2,trace('stage_pump_flush_begin');end
                 obj.flushWrites();
+                if nargin>=2,trace('stage_pump_socket_available_begin');end
                 available = double(obj.Socket.Available);
                 if available == 0
+                    if nargin>=2,trace('stage_pump_socket_poll_begin');end
                     if obj.Socket.Client.Poll(0,System.Net.Sockets.SelectMode.SelectRead) && ...
                             obj.Socket.Available == 0
                         error('WPStage:Disconnected','Stage service closed the connection');
@@ -190,8 +226,10 @@ classdef WPStageClient < handle
                     return;
                 end
                 if available > 262144, error('WPStage:Backlog','TCP receive backlog exceeded limit'); end
+                if nargin>=2,trace('stage_pump_receive_begin');end
                 managedBytes = NET.createArray('System.Byte',available);
                 count = obj.Stream.Read(managedBytes,0,available);
+                if nargin>=2,trace('stage_pump_receive_return');end
                 if count == 0, error('WPStage:Disconnected','Stage service closed the connection'); end
                 bytes = uint8(managedBytes);
                 bytes = bytes(1:count);
@@ -204,7 +242,9 @@ classdef WPStageClient < handle
                 obj.Buffer = obj.Buffer(consumed+1:end);
                 for k = 1:numel(frames)
                     if isempty(frames{k}), continue; end
+                    if nargin>=2,trace('stage_pump_decode_begin');end
                     message = jsondecode(frames{k});
+                    if nargin>=2,trace('stage_pump_apply_frame_begin');end
                     if message.v ~= 1, error('WPStage:Version','Unsupported stage protocol'); end
                     if strcmp(message.type,'state')
                         obj.receiveState(message);
@@ -215,6 +255,7 @@ classdef WPStageClient < handle
                     end
                 end
                 if ~isempty(obj.Session) && obj.LastSequence >= 0
+                    if nargin>=2,trace('stage_pump_ack_begin');end
                     obj.send(sprintf('ACK %.0f',obj.LastSequence));
                 end
                 nowS = toc(obj.Clock);
@@ -292,27 +333,38 @@ classdef WPStageClient < handle
                 obj.drop('Stage service heartbeat timed out');
             end
         end
-        function id = move(obj, mode, xy, settleMs)
+        function id = move(obj, mode, xy, settleMs, trace)
+            if nargin < 5, trace = @(~)[]; end
+            trace('stage_move_validate_begin');
             validateattributes(xy,{'numeric'},{'real','finite','numel',2});
             validateattributes(settleMs,{'numeric'},{'scalar','real','finite','>=',0,'<=',10000});
-            obj.assertReady();
-            if ~obj.Latest.motion_enabled
+            state=obj.assertReady(trace);
+            trace('stage_move_enabled_check_begin');
+            if ~state.motion_enabled
                 error('WPStage:ReadOnly','Service is read-only or controller configuration is unverified.');
             end
+            trace('stage_move_store_target_begin');
             if strcmp(mode,'ABS'), obj.RequestedTarget = double(xy(:).');
-            else, obj.RequestedTarget = obj.Latest.reported_xy_um(:).' + double(xy(:).'); end
-            id = obj.send(sprintf('MOVE %s %.12g %.12g %.12g',mode,xy(1),xy(2),settleMs));
+            else
+                position=state.reported_xy_um;
+                obj.RequestedTarget = position(:).' + double(xy(:).');
+            end
+            trace('stage_move_format_command_begin');
+            id = obj.send(sprintf('MOVE %s %.12g %.12g %.12g',mode,xy(1),xy(2),settleMs),trace);
         end
-        function id = send(obj, operation)
+        function id = send(obj, operation, trace)
+            if nargin>=3,trace('stage_send_allocate_and_enqueue_begin');end
             if isempty(obj.Socket) || isempty(obj.Session)
                 error('WPStage:Disconnected','No established stage service session.');
             end
-            obj.RequestCounter = obj.RequestCounter + 1;
-            id = sprintf('%.0f',obj.RequestCounter);
             try
                 if numel(obj.WriteQueue) >= 16
                     error('WPStage:WriteBacklog','Stage socket write backlog exceeded limit');
                 end
+                % A trace can yield to a timer that sends an ACK or PING.
+                % Keep ID allocation and the FIFO append together.
+                obj.RequestCounter = obj.RequestCounter + 1;
+                id = sprintf('%.0f',obj.RequestCounter);
                 obj.WriteQueue{end+1}=uint8(sprintf('WP1 %s %s %s\n',obj.Session,id,operation));
                 % Enqueue before touching the results map: callbacks serviced
                 % by handle/.NET operations must not enqueue a newer ID first.
@@ -320,31 +372,42 @@ classdef WPStageClient < handle
                     if startsWith(operation,'MOVE '), obj.PendingMove = id; end
                     obj.Results(id) = struct('phase','sent','detail','','service_ms',NaN,'session',obj.Session);
                 end
-                obj.flushWrites();
+                if nargin>=3
+                    trace('stage_send_flush_begin');
+                    obj.flushWrites(trace);
+                    trace('stage_send_flush_return');
+                else
+                    obj.flushWrites();
+                end
             catch ME
                 obj.drop(ME.message); rethrow(ME);
             end
         end
-        function flushWrites(obj)
+        function flushWrites(obj,trace)
             % Exactly one asynchronous write at a time: IDs and bytes cannot
             % overtake each other. No MATLAB callback is used on .NET threads.
             if isempty(obj.Stream)||obj.FlushingWrites, return; end
             obj.FlushingWrites=true;
             guard=onCleanup(@()obj.finishFlushWrites());
             if ~isempty(obj.WritePending)
+                if nargin>=2,trace('stage_write_pending_check_begin');end
                 if ~obj.WritePending.IsCompleted
                     if toc(obj.Clock)-obj.WriteStartedAt > 0.5
                         error('WPStage:WriteTimeout','Stage socket write timed out; outcome unknown');
                     end
                     return;
                 end
+                if nargin>=2,trace('stage_write_end_previous_begin');end
                 obj.Stream.EndWrite(obj.WritePending);
                 obj.WritePending=[];
             end
             if isempty(obj.WriteQueue), return; end
+            if nargin>=2,trace('stage_write_socket_begin');end
+            if isempty(obj.WriteQueue)||isempty(obj.Stream),return;end
             bytes=obj.WriteQueue{1}; obj.WriteQueue(1)=[];
             obj.WritePending=obj.Stream.BeginWrite(bytes,0,numel(bytes),[],[]);
             obj.WriteStartedAt=toc(obj.Clock);
+            if nargin>=2,trace('stage_write_socket_return');end
         end
         function finishFlushWrites(obj),obj.FlushingWrites=false;end
         function receiveState(obj, s)

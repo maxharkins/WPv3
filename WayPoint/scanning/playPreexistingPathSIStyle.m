@@ -26,9 +26,15 @@ function [stats, model] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, 
 %   'TurnAngle_deg'        (45) threshold for sharp turn blanking
 %   'TurnBlank_s'          (0) blank-pad around each sharp turn [s]
 %   'AllowUnsyncedBeam'    (false) allow software-timed beam fallback
+%   'PrepositionSoftwareBeam' (false) hold the first AO sample with beam off before exposure
+%   'PrepareOnly'          (false) return AO samples and timing without creating a DAQ task
+%   'PreparedWaveform'     ([]) use AO samples returned by PrepareOnly
 %   'OptimizeAO'           (false) run scanner-set AO optimizer on XY
 %   'ParkWhenDone'         (false) park galvos at end
 
+setupClock=tic;
+lastMark=0;
+setupTiming=struct('operation',{},'seconds',{},'ended_s',{});
 p = inputParser;
 p.addParameter('BeamWaistDiameter_um', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x > 0));
 p.addParameter('Dot_um', 0.80, @(x) isnumeric(x) && isscalar(x) && x > 0);
@@ -45,10 +51,208 @@ p.addParameter('BlankSharpTurns', true, @(x) islogical(x) || ismember(x, [0 1]))
 p.addParameter('TurnAngle_deg', 45, @(x) isnumeric(x) && isscalar(x) && x > 0 && x < 180);
 p.addParameter('TurnBlank_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
 p.addParameter('AllowUnsyncedBeam', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('PrepositionSoftwareBeam', false, @(x) isscalar(x) && (islogical(x) || ismember(x, [0 1])));
+p.addParameter('BeforeExposure', @()[], @(x) isa(x,'function_handle'));
 p.addParameter('OptimizeAO', false, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('ParkWhenDone', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('PrepareOnly', false, @islogical);
+p.addParameter('PreparedWaveform', [], @(x) isempty(x) || isstruct(x));
+p.addParameter('ProfileDaqSetup',false,@islogical);
+p.addParameter('RunTask',[],@(x)isempty(x)||isa(x,'WPChannelDaqTask'));
 p.parse(varargin{:});
+mark('galvo_parse_options');
 
+model = p.Results.Model;
+waveform = p.Results.PreparedWaveform;
+if isempty(waveform)
+    [waveform, model] = localPrepareWaveform(hX,hY,x_um,y_um,PDT_s,p.Results);
+end
+if p.Results.PrepareOnly
+    stats = waveform;
+    return;
+end
+stats = waveform.stats;
+Vao = waveform.Vao;
+Fs = stats.Fs_Hz;
+N = stats.N_total;
+beamMode = stats.beamMode;
+bh = p.Results.BeamHandle;
+pf = p.Results.PowerFrac;
+useBeam = ~isempty(bh) && ~isempty(pf);
+doPark = p.Results.ParkWhenDone;
+mark('galvo_load_waveform');
+
+runTask=p.Results.RunTask;
+driverTiming=[];
+driverProfileStatus='disabled';
+if ~isempty(runTask)
+    assert(strcmp(runTask.Device,waveform.device)&&isequal(runTask.Channels,waveform.channels), ...
+        'Prepared waveform does not match the run DAQ channels.');
+    tAO=runTask.Task;
+    if useBeam,cleanupBeam=onCleanup(@()localSetBeamOff(bh));end %#ok<NASGU>
+    mark('galvo_bind_run_task');
+else
+hAOx = hX.hAOControl;
+hAOy = hY.hAOControl;
+dev = hAOx.deviceName;
+chans = [hAOx.channelID hAOy.channelID];
+hAOList = {hAOx hAOy};
+hUserList = {hX hY};
+if strcmp(beamMode,'synced_ao')
+    hAOb = bh.hAOControl;
+    chans(end+1) = hAOb.channelID;
+    hAOList{end+1} = hAOb;
+    hUserList{end+1} = bh;
+end
+assert(strcmp(hAOy.deviceName,dev)&&isequal(chans,waveform.channels)&&strcmp(dev,waveform.device), ...
+    'Prepared waveform does not match the live DAQ channels.');
+
+% Create this cleanup before task/reservation cleanups so it executes last
+% (LIFO), after the AO task is stopped and ScanImage owns its resources again.
+if useBeam
+    cleanupBeam = onCleanup(@() localSetBeamOff(bh)); %#ok<NASGU>
+end
+mark('galvo_bind_ao_channels');
+
+% Register + unreserve resources for task ownership
+didUnreserve = false(1, numel(hAOList));
+cleanupReserve = onCleanup(@() localRestoreReservations(hAOList, hUserList, didUnreserve)); %#ok<NASGU>
+for k = 1:numel(hAOList)
+    hAO = hAOList{k};
+    hUser = hUserList{k};
+    if ~hAO.isUser(hUser), hAO.registerUser(hUser, 'Control'); end
+end
+mark('galvo_register_ao_users');
+for k = 1:numel(hAOList)
+    hAOList{k}.unreserve(hUserList{k});
+    didUnreserve(k) = true;
+end
+mark('galvo_release_scanimage_ao');
+
+% Finite AO playback
+import dabs.ni.daqmx.*
+probe=[];
+if p.Results.ProfileDaqSetup
+    profileState=profile('status');
+    driverProfileStatus='existing_profile_preserved';
+    if strcmp(profileState.ProfilerStatus,'off')
+        existing=profile('info');
+        if isempty(existing.FunctionTable)
+            profile('on','-timer','performance','-nohistory');
+            probe=onCleanup(@()profile('off'));
+            driverProfileStatus='collected';
+        end
+    end
+    mark('galvo_start_daq_setup_profile');
+end
+tAO = Task(sprintf('XY_SIStyle_%d', randi(1e6)));
+cleanupTask = onCleanup(@() localCleanupTask(tAO)); %#ok<NASGU>
+mark('galvo_create_daq_task');
+tAO.createAOVoltageChan(dev, chans);
+mark('galvo_configure_voltage_channels');
+if ~isempty(probe)
+    clear probe
+    measured=profile('info');
+    profile('clear');
+    driverTiming=wpDaqSetupProfileLines(measured.FunctionTable);
+    if isempty(driverTiming),driverProfileStatus='no_matching_source_lines';end
+    mark('galvo_collect_daq_setup_profile');
+end
+end
+positioning_s=0;
+positioningWaveform_s=0;
+if ~isempty(waveform.positioningVao)
+    started=tic;
+    bh.setPowerFraction(0);
+    mark('positioning_beam_off');
+    % Use the exact first exposure voltage and let the galvos settle there
+    % while the beam is off. The same task retains the AO channels.
+    holdSamples=size(waveform.positioningVao,1);
+    positioningWaveform_s=holdSamples/Fs;
+    if ~isempty(runTask),tAO.cfgOutputBuffer(holdSamples);end
+    tAO.cfgSampClkTiming(Fs,'DAQmx_Val_FiniteSamps',holdSamples);
+    mark('positioning_configure_sample_clock');
+    tAO.writeAnalogData(waveform.positioningVao,0,false);
+    mark('positioning_upload');
+    tAO.start();
+    tAO.waitUntilTaskDone();
+    mark('positioning_start_and_wait');
+    tAO.stop();
+    tAO.control('DAQmx_Val_Task_Unreserve');
+    mark('positioning_stop_and_release');
+    tAO.cfgOutputBuffer(N);
+    mark('galvo_allocate_exposure_buffer');
+    positioning_s=toc(started);
+elseif ~isempty(runTask)
+    tAO.cfgOutputBuffer(N);
+    mark('galvo_allocate_exposure_buffer');
+end
+tAO.cfgSampClkTiming(Fs, 'DAQmx_Val_FiniteSamps', N);
+mark('galvo_configure_exposure_clock');
+uploadStarted=tic;
+tAO.writeAnalogData(Vao, 0, false);
+upload_s=toc(uploadStarted);
+mark('galvo_write_exposure_waveform');
+
+p.Results.BeforeExposure();
+mark('galvo_before_exposure_callback');
+beamEnable_s=0;
+if strcmp(beamMode, 'software_fallback')
+    beamEnableStarted=tic;
+    try, bh.setPowerFraction(pf); catch, end %#ok<TRYNC>
+    beamEnable_s=toc(beamEnableStarted);
+end
+
+tic;
+tAO.start();
+tAO.waitUntilTaskDone();
+elapsed_s = toc;
+
+lastMark=toc(setupClock);
+if ~isempty(runTask)
+    if useBeam,localSetBeamOff(bh);end
+    mark('galvo_blank_beam');
+    tAO.stop();
+    tAO.control('DAQmx_Val_Task_Unreserve');
+    mark('galvo_stop_and_uncommit_task');
+else
+for k = 1:numel(hAOList)
+    if didUnreserve(k)
+        hAOList{k}.reserve(hUserList{k});
+        didUnreserve(k) = false;
+    end
+end
+mark('galvo_restore_scanimage_ao');
+
+if useBeam
+    localSetBeamOff(bh);
+end
+
+if doPark
+    try, hX.park(); end %#ok<TRYNC>
+    try, hY.park(); end %#ok<TRYNC>
+end
+mark('galvo_blank_and_optional_park');
+clear cleanupTask
+mark('galvo_close_daq_task');
+end
+
+stats.elapsed_s = elapsed_s;
+stats.upload_s = upload_s;
+stats.beamEnable_s = beamEnable_s;
+stats.positioning_s = positioning_s;
+stats.positioningWaveform_s = positioningWaveform_s;
+stats.setupTiming = setupTiming;
+stats.driverTiming = driverTiming;
+stats.driverProfileStatus = driverProfileStatus;
+    function mark(operation)
+        ended=toc(setupClock);
+        setupTiming(end+1)=struct('operation',operation,'seconds',ended-lastMark,'ended_s',ended);
+        lastMark=ended;
+    end
+end
+
+function [waveform,model] = localPrepareWaveform(hX,hY,x_um,y_um,PDT_s,opts)
 assert(exist('scanimage.mroi.scannerset.GalvoGalvo', 'class') == 8, ...
     'ScanImage mroi classes are not on the MATLAB path.');
 assert(isvector(x_um) && isvector(y_um) && numel(x_um) == numel(y_um), ...
@@ -58,36 +262,36 @@ assert(all(isfinite(x_um)) && all(isfinite(y_um)), 'x_um/y_um must be finite.');
 assert(all(abs(x_um) <= 500 & abs(y_um) <= 500), 'Coordinates must lie within +/-500 um.');
 assert(isnumeric(PDT_s) && isscalar(PDT_s) && PDT_s > 0, 'PDT_s must be > 0.');
 
-beamWaist_um = p.Results.Dot_um;
-if ~isempty(p.Results.BeamWaistDiameter_um)
-    beamWaist_um = p.Results.BeamWaistDiameter_um;
+beamWaist_um = opts.Dot_um;
+if ~isempty(opts.BeamWaistDiameter_um)
+    beamWaist_um = opts.BeamWaistDiameter_um;
 end
-overlapFrac = p.Results.OverlapFraction;
-if ~isempty(p.Results.RasterSpacing_um)
-    spacing_um_target = p.Results.RasterSpacing_um;
+overlapFrac = opts.OverlapFraction;
+if ~isempty(opts.RasterSpacing_um)
+    spacing_um_target = opts.RasterSpacing_um;
 else
     spacing_um_target = localRasterSpacingFromBeamWaist(beamWaist_um, overlapFrac);
 end
 
-model = p.Results.Model;
+model = opts.Model;
 Fs = 1 / PDT_s;
 
-lead_s = p.Results.LeadIn_s;
-tail_s = p.Results.TailOut_s;
-if ~isempty(p.Results.StartHold_s), lead_s = p.Results.StartHold_s; end
-if ~isempty(p.Results.EndHold_s), tail_s = p.Results.EndHold_s; end
+lead_s = opts.LeadIn_s;
+tail_s = opts.TailOut_s;
+if ~isempty(opts.StartHold_s), lead_s = opts.StartHold_s; end
+if ~isempty(opts.EndHold_s), tail_s = opts.EndHold_s; end
 nLead = round(lead_s * Fs);
 nTail = round(tail_s * Fs);
 
-bh = p.Results.BeamHandle;
-pf = p.Results.PowerFrac;
+bh = opts.BeamHandle;
+pf = opts.PowerFrac;
 useBeam = ~isempty(bh) && ~isempty(pf);
-doTurnBlank = logical(p.Results.BlankSharpTurns);
-turnAngleDeg = p.Results.TurnAngle_deg;
-turnPadSamples = round(p.Results.TurnBlank_s * Fs);
-allowUnsyncedBeam = logical(p.Results.AllowUnsyncedBeam);
-doOptimizeAO = logical(p.Results.OptimizeAO);
-doPark = logical(p.Results.ParkWhenDone);
+doTurnBlank = logical(opts.BlankSharpTurns);
+turnAngleDeg = opts.TurnAngle_deg;
+turnPadSamples = round(opts.TurnBlank_s * Fs);
+allowUnsyncedBeam = logical(opts.AllowUnsyncedBeam);
+doOptimizeAO = logical(opts.OptimizeAO);
+
 
 % --- Uniform arc-length sample positions at pixel centers (SI-like sampling) ---
 x = x_um(:);
@@ -108,8 +312,9 @@ assert(L > 0, 'Zero-length path.');
 nExpose = max(2, ceil(L / spacing_um_target));
 spacing_um_eff = L / nExpose;
 sExpose = ((0:nExpose-1)' + 0.5) * spacing_um_eff;
-xExpose_um = interp1(s, x, sExpose, 'linear');
-yExpose_um = interp1(s, y, sExpose, 'linear');
+xyExpose_um = interp1(s, [x y], sExpose, 'linear');
+xExpose_um = xyExpose_um(:,1);
+yExpose_um = xyExpose_um(:,2);
 
 % um -> deg (reference path for scannerset)
 [xExpose_deg, yExpose_deg, model] = micronsToDegrees(xExpose_um, yExpose_um, model);
@@ -222,88 +427,30 @@ end
 hAOx = hX.hAOControl;
 hAOy = hY.hAOControl;
 assert(strcmp(hAOx.deviceName, hAOy.deviceName), 'X and Y must share the same NI device.');
-dev = hAOx.deviceName;
+
 
 rx = hAOx.outputRange_V;
 ry = hAOy.outputRange_V;
 assert(all(Vx >= rx(1) & Vx <= rx(2)), 'X waveform exceeds AO range [%g,%g] V.', rx(1), rx(2));
 assert(all(Vy >= ry(1) & Vy <= ry(2)), 'Y waveform exceeds AO range [%g,%g] V.', ry(1), ry(2));
 
-chans = [hAOx.channelID hAOy.channelID];
 Vao = [Vx Vy];
-hAOList = {hAOx hAOy};
-hUserList = {hX hY};
-
-if strcmp(beamMode, 'synced_ao')
-    hAOb = bh.hAOControl;
-    rb = hAOb.outputRange_V;
+channels = [hAOx.channelID hAOy.channelID];
+if strcmp(beamMode,'synced_ao')
+    assert(strcmp(bh.hAOControl.deviceName,hAOx.deviceName),'Beam must share the XY DAQ device.');
+    rb = bh.hAOControl.outputRange_V;
     assert(all(Vb >= rb(1) & Vb <= rb(2)), 'Beam waveform exceeds AO range [%g,%g] V.', rb(1), rb(2));
-    chans(end+1) = hAOb.channelID; %#ok<AGROW>
-    Vao(:,end+1) = Vb; %#ok<AGROW>
-    hAOList{end+1} = hAOb; %#ok<AGROW>
-    hUserList{end+1} = bh; %#ok<AGROW>
+    Vao(:,end+1) = Vb;
+    channels(end+1) = bh.hAOControl.channelID;
 end
 
 % dabs.ni.daqmx.Task/writeAnalogData requires double-precision data.
 Vao = double(Vao);
 
-% Create this cleanup before task/reservation cleanups so it executes last
-% (LIFO), after the AO task is stopped and ScanImage owns its resources again.
-if useBeam
-    cleanupBeam = onCleanup(@() localSetBeamOff(bh)); %#ok<NASGU>
-end
-
-% Register + unreserve resources for task ownership
-didUnreserve = false(1, numel(hAOList));
-cleanupReserve = onCleanup(@() localRestoreReservations(hAOList, hUserList, didUnreserve)); %#ok<NASGU>
-for k = 1:numel(hAOList)
-    hAO = hAOList{k};
-    hUser = hUserList{k};
-    if ~hAO.isUser(hUser), hAO.registerUser(hUser, 'Control'); end
-end
-for k = 1:numel(hAOList)
-    hAOList{k}.unreserve(hUserList{k});
-    didUnreserve(k) = true;
-end
-
-% Finite AO playback
-import dabs.ni.daqmx.*
-tAO = Task(sprintf('XY_SIStyle_%d', randi(1e6)));
-cleanupTask = onCleanup(@() localCleanupTask(tAO)); %#ok<NASGU>
-tAO.createAOVoltageChan(dev, chans);
-tAO.cfgSampClkTiming(Fs, 'DAQmx_Val_FiniteSamps', N);
-tAO.writeAnalogData(Vao, 0, false);
-
-if strcmp(beamMode, 'software_fallback')
-    try, bh.setPowerFraction(pf); catch, end %#ok<TRYNC>
-end
-
-tic;
-tAO.start();
-tAO.waitUntilTaskDone();
-elapsed_s = toc;
-
-for k = 1:numel(hAOList)
-    if didUnreserve(k)
-        hAOList{k}.reserve(hUserList{k});
-        didUnreserve(k) = false;
-    end
-end
-
-if useBeam
-    localSetBeamOff(bh);
-end
-
-if doPark
-    try, hX.park(); end %#ok<TRYNC>
-    try, hY.park(); end %#ok<TRYNC>
-end
-
 stats = struct( ...
     'Fs_Hz', Fs, ...
     'N_total', N, ...
     'duration_s', N / Fs, ...
-    'elapsed_s', elapsed_s, ...
     'totalLength_um', L, ...
     'overlapFraction', overlapFrac, ...
     'spacingTarget_um', spacing_um_target, ...
@@ -312,6 +459,12 @@ stats = struct( ...
     'beamMode', beamMode, ...
     'turnBlanking', logical(doTurnBlank), ...
     'turnBlankPadSamples', turnPadSamples);
+positioningVao=[];
+if strcmp(beamMode,'software_fallback')&&opts.PrepositionSoftwareBeam
+    positioningVao=repmat(Vao(1,:),max(2,ceil(.002*Fs)),1);
+end
+waveform = struct('Vao',Vao,'positioningVao',positioningVao,'stats',stats, ...
+    'device',hAOx.deviceName,'channels',channels);
 end
 
 function [xx, yy] = localStimPath(tt, x, y, Fs)
@@ -323,8 +476,9 @@ function [xx, yy] = localStimPath(tt, x, y, Fs)
         return;
     end
     tx = (0:numel(x)-1)' / Fs;
-    xx = interp1(tx, x, t, 'linear', 'extrap');
-    yy = interp1(tx, y, t, 'linear', 'extrap');
+    xy = interp1(tx, [x y], t, 'linear', 'extrap');
+    xx = xy(:,1);
+    yy = xy(:,2);
 end
 
 function spacing_um = localRasterSpacingFromBeamWaist(beamWaist_um, overlapFrac)

@@ -23,6 +23,9 @@ function testDesignMosaic()
     button=findobj(win,'Tag','DesignGrabMosaic');
     assert(isscalar(button)&&strcmp(button.Enable,'off'));
     setRegion=getappdata(win,'SetMosaicRegion');setRegion([-1800 -2200 -200 -400]);
+    guides=findobj(win,'Tag','DesignMosaicGuides');
+    assert(~guides.Value&&isempty(findobj(win,'Tag','DesignMosaicWaypoints')));
+    guides.Value=true;guides.ValueChangedFcn(guides,[]);
     waypoints=findobj(win,'Tag','DesignMosaicWaypoints');assert(isscalar(waypoints)&&numel(waypoints.XData)>1);
     settings=getappdata(win,'MosaicSettings');assert(isequal(settings.Region,[-1800 -2200 -200 -400]));
     power=findobj(win,'Tag','DesignMosaic_power');assert(strcmp(power.Visible,'on')&&power.Value==0);
@@ -31,6 +34,16 @@ function testDesignMosaic()
     zoom.Value=2;zoom.ValueChangedFcn(zoom,[]);
     settings=getappdata(win,'MosaicSettings');assert(settings.Values(3)==2);
     assert(numel(findobj(win,'Tag','DesignMosaicWaypoints').XData)>oldCount);
+    stack=findobj(win,'Tag','DesignEnableMosaicStack');
+    step=findobj(win,'Tag','DesignMosaic_zstep');
+    assert(~stack.Value&&strcmp(step.Enable,'off'));
+    configure=getappdata(win,'SetMosaicSettings');
+    configure(settings.Region,[10 -10 2 10 0 6],true);
+    assert(stack.Value&&strcmp(step.Enable,'on'));
+    settings=getappdata(win,'MosaicSettings');
+    assert(settings.StackEnabled&&isequal(settings.Values(1:2),[10 -10]));
+    stack.Value=false;stack.ValueChangedFcn(stack,[]);
+    assert(strcmp(step.Enable,'off'));
     fit=findobj(win,'Text','Fit');fit.ButtonPushedFcn(fit,[]);
     exportapp(win,fullfile(pwd,'build','design-mosaic-controls.png'));
     fprintf('PASS: Designer mosaic region, shared Z, validation and disconnected control\n');

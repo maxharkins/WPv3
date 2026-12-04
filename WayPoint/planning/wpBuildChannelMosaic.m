@@ -3,8 +3,15 @@ function mosaic = wpBuildChannelMosaic(plan,zoom,overlap,fullZ,zstep)
     validateattributes(overlap,{'numeric'},{'scalar','>=',0,'<=',0.5});
     validateattributes(zstep,{'numeric'},{'scalar','real','finite','positive'});
     fov=wpImagingFOV(zoom);r=plan.Config.Diameter_um/2;
+    stride=fov*(1-overlap);
+    if isfield(plan.Config,'TileOverlap_um')
+        overlapUm=plan.Config.TileOverlap_um;
+        validateattributes(overlapUm,{'numeric'},{'real','finite','scalar','>=',0,'<',min(fov)});
+        stride=fov-overlapUm;
+        overlap=overlapUm./fov;
+    end
     lo=min(plan.A(1:2),plan.B(1:2))-r;hi=max(plan.A(1:2),plan.B(1:2))+r;
-    count=max(1,ceil(max(0,hi-lo-fov)./(fov*(1-overlap)))+1);
+    count=max(1,ceil(max(0,hi-lo-fov)./stride)+1);
     if prod(count)>1000,error('WPChannel:MosaicSize','Mosaic exceeds 1000 XY tiles.');end
     axes=cell(1,2);
     for j=1:2

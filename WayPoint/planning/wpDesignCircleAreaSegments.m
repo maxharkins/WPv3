@@ -1,5 +1,5 @@
 function segments=wpDesignCircleAreaSegments(o,cfg)
-% Beam-center contours cover the union of circle fill and centered stroke.
+% Beam-center sweeps cover the disk or the centered stroke band.
     if ~o.FillEnabled&&~o.StrokeEnabled,error('WPDesign:Style','Enable Fill or Stroke for this circle.');end
     radius=o.Diameter/2;beamRadius=cfg.BeamWaist_um/2;outer=radius;inner=0;
     if o.StrokeEnabled
@@ -16,6 +16,16 @@ function segments=wpDesignCircleAreaSegments(o,cfg)
     if inner>0,smallest=inner+beamRadius;else,smallest=min(beamRadius/2,largest);end
     if smallest>largest+1e-9,error('WPDesign:StrokeWidth','The beam does not fit inside the requested stroke.');end
     spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
+    if o.FillEnabled
+        % Keep nonzero chords at the poles and include a center row.
+        extent=largest-min(1e-6,largest/2);
+        halfCount=ceil(extent/spacing);
+        if 2*halfCount+1>10000,error('WPDesign:Size','Circle needs more than 10000 raster rows; increase beam spacing.');end
+        y=linspace(-extent,extent,2*halfCount+1).';
+        halfWidth=sqrt((largest-y).*(largest+y));
+        segments=[-halfWidth y halfWidth y]+repmat(o.Points(1:2),1,2);
+        return;
+    end
     count=ceil(max(0,largest-smallest)/spacing)+1;
     if count>10000,error('WPDesign:Size','Circle needs more than 10000 concentric passes; increase beam spacing.');end
     radii=linspace(largest,min(smallest,largest),count);segments=zeros(0,4);

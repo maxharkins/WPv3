@@ -9,6 +9,11 @@ function testDesignContours()
     scene.addPolygon([0 0;600 0;600 400;0 400],[100 110],'Large');
     large=wpBuildDesignContourPlan(scene,2,cfg);assert(numel(large.Tiles)>1);
     assert(abs(large.ExposedLength_um-3*2000)<1e-7,'Tiling duplicated or omitted contour length');checkSquare(large,600,400);
+    overlapping=cfg;overlapping.TileOverlap_um=25;
+    tiled=wpBuildDesignContourPlan(scene,2,overlapping);
+    assert(abs(tiled.ExposedLength_um-large.ExposedLength_um)<1e-7,'Tile overlap changed exposure length');
+    assert(all(abs(diff(unique(vertcat(tiled.Tiles.XY)*[1;0])))-115<1e-7));
+    checkSquare(tiled,600,400);
     scene.addCircle([20 30],40,[125 125]);circle=wpBuildDesignContourPlan(scene,3,cfg);
     for ti=1:numel(circle.Tiles)
         for zi=1:numel(circle.Tiles(ti).Z)
@@ -18,6 +23,41 @@ function testDesignContours()
     end
     scene.addPolygon([0 0;20 0;20 20;0 20;NaN NaN;5 5;5 15;15 15;15 5],[0 0],'Ring');
     ring=wpBuildDesignContourPlan(scene,4,cfg);assert(abs(ring.ExposedLength_um-120)<1e-8,'Hole contour lost');
+    polygonScene=WPDesignScene;
+    polygonScene.addPolygon(scene.Objects{4}.Polygon.Vertices,[0 10],'Filled ring');
+    polygonScene.setPolygonFill(1,true);
+    saved=polygonScene.snapshot();polygonScene.restore(saved);
+    filledPolygon=wpBuildDesignContourPlan(polygonScene,1,cfg);
+    tile=filledPolygon.Tiles;
+    paths=tile.StrokePaths{1};
+    assert(numel(paths)>1&&isequal(tile.StrokePaths{1},tile.StrokePaths{3}));
+    assert(size(tile.Segments{1},1)==30);
+    exposed=0;
+    for i=1:numel(paths)
+        path=paths{i};
+        exposed=exposed+sum(vecnorm(diff(path),2,2));
+        [~,outside]=intersect(polygonScene.Objects{1}.Polygon,path+tile.XY);
+        assert(~any(vecnorm(diff(outside),2,2)>1e-8),'Raster crosses the polygon hole');
+    end
+    assert(abs(filledPolygon.ExposedLength_um-3*exposed)<1e-7);
+    % At instrument coordinates, clipping a turn exactly along a slanted
+    % edge can incorrectly classify it as outside because of roundoff.
+    convexScene=WPDesignScene;
+    vertices=[0 0;65 8;58 55;2 42];
+    for x=[-14770 -14210]
+        index=convexScene.addPolygon(vertices+[x -21892],[135 165]);
+        convexScene.setPolygonFill(index,true);
+    end
+    convexCfg=cfg;convexCfg.ZStep_um=2.5;convexCfg.BeamWaist_um=.8;
+    convexCfg.BeamOverlap=0;convexCfg.FOV_um=630.9;convexCfg.Dwell_s=.002;
+    convexCfg.TileOverlap_um=15;
+    convexBatch=wpBuildDesignScenePlan(convexScene,convexCfg);
+    assert(numel(convexBatch.Tiles)==2&&convexBatch.Strokes==26);
+    for t=1:2
+        tile=convexBatch.Tiles(t);
+        assert(isequal(tile.Z,165:-2.5:135));
+        assert(all(cellfun(@isscalar,tile.StrokePaths)));
+    end
     scene.addChannel([0 0 20],[100 0 20],20);channel=wpBuildDesignContourPlan(scene,5,cfg);assert(channel.BlankBetweenSegments);
     source=WPDesignScene;source.addPolygon([0 0;40 0;40 40;0 40],[0 10]);[v,f]=source.mesh(1);
     scene.addMesh(v,f,'Cube');meshPlan=wpBuildDesignContourPlan(scene,6,cfg);
@@ -43,16 +83,75 @@ function testDesignContours()
     assert(ring.Strokes==2,'Inner and outer boundaries must stay separate');
     [chain,~]=wpDesignContourStrokes([1 0 2 0;0 0 1 0;2 0 3 0],Inf);
     assert(numel(chain)==1&&size(chain{1},1)==4,'Open contour was split at an arbitrary start edge');
+    batchScene=WPDesignScene;
+    batchScene.addPolygon([0 0;40 0;40 40;0 40],[0 20]);
+    batchScene.addChannel([200 0 0],[300 0 0],20);
+    batchCfg=cfg;batchCfg.TileOverlap_um=10;
+    batch=wpBuildDesignScenePlan(batchScene,batchCfg);
+    assert(numel(batch.DesignObjects)==2&&batch.BlankBetweenSegments);
+    extrusion=batch.Tiles(1);
+    assert(isequal(extrusion.Z,20:-5:0));
+    assert(all(cellfun(@(p)isequal(p,extrusion.StrokePaths{1}),extrusion.StrokePaths)));
+    [raster,rasterCounts]=wpChannelLayerPaths(batch.Tiles(2),1,true);
+    assert(isequal(raster{1},wpChannelRasterPath(batch.Tiles(2).Segments{1})));
+    assert(rasterCounts==size(batch.Tiles(2).Segments{1},1));
+    calls=0;
+    batchRecord=wpExecuteChannelPlan(batch,ops,@()false,@(~)[]);
+    assert(calls==batch.Strokes&&batchRecord.completedSegments==batch.Segments&&blanked);
     app=StageTestApp;app.hSI=ChannelTestSI;app.Settings.Power_pct=10;appCleanup=onCleanup(@()delete(app));
+    app.hSI.hRoiManager.scanZoomFactor=2;
     win=wpOpenDesignContourReview(app,scene,3,@runFake);winCleanup=onCleanup(@()deleteIfValid(win));
     scene.Objects{3}.Diameter=80;preview=getappdata(win,'Preview');preview();drawnow;
     reviewed=getappdata(win,'Plan');assert(reviewed.DesignObject.Diameter==40,'Review geometry was not frozen');
+    assert(reviewed.Config.Zoom==1.3&&reviewed.Config.AllowUnsyncedBeam);
+    assert(abs(reviewed.Config.FOV_um-zoom2microns(1.3))<1e-8);
+    assert(app.hSI.hRoiManager.scanZoomFactor==2);
+    oversized=reviewed;oversized.Config.FOV_um=zoom2microns(1);
+    expect(@()wpRunChannelPlan(app,oversized,@()false,@(~)[]),'WPChannel:FOV');
+    app.hSI.acqState='grab';
+    expect(@()wpRunChannelPlan(app,reviewed,@()false,@(~)[]),'WPChannel:Busy');
+    app.hSI.acqState='idle';
     start=findobj(win,'Tag','DesignStartAblation');assert(strcmp(start.Enable,'on'));
     stopped=false;start.ButtonPushedFcn(start,[]);drawnow;
     executed=getappdata(win,'Result');assert(strcmp(executed.status,'completed'));
     assert(~getappdata(win,'Running')&&strcmp(start.Enable,'on'),'Run cleanup failed');
     power=findobj(win,'Tag','ContourField_5');power.Value=5;power.ValueChangedFcn(power,[]);
     assert(strcmp(start.Enable,'off'),'Recipe changes did not invalidate the reviewed plan');
+    workspace=wpOpenDesignWorkspace([]);workspaceCleanup=onCleanup(@()deleteIfValid(workspace));
+    workspaceScene=getappdata(workspace,'Scene');workspaceScene.addCircle([0 0],40,[0 0]);
+    workspaceScene.Objects{1}.Name='Linked overlap test';
+    select=getappdata(workspace,'Select');select(1);
+    reviewButton=findobj(workspace,'Text','Review…');reviewButton.ButtonPushedFcn(reviewButton,[]);
+    linked=findall(groot,'Type','figure','Name',['Ablation | ' workspaceScene.Objects{1}.Name]);
+    linkedCleanup=onCleanup(@()deleteIfValid(linked));
+    designOverlap=findobj(workspace,'Tag','DesignMosaic_overlap');
+    reviewOverlap=findobj(linked,'Tag','ContourField_7');
+    designOverlap.Value=30;designOverlap.ValueChangedFcn(designOverlap,[]);
+    assert(reviewOverlap.Value==30);
+    linkedPreview=getappdata(linked,'Preview');linkedPreview();
+    reviewOverlap.Value=35;reviewOverlap.ValueChangedFcn(reviewOverlap,[]);
+    assert(designOverlap.Value==35&&~isappdata(linked,'Plan'));
+    scene.addChannel([0 0 20],[1250 0 20],30);
+    volume=wpOpenDesignContourReview(app,scene,numel(scene.Objects),@runFake,25);
+    volumeCleanup=onCleanup(@()deleteIfValid(volume));
+    volumePreview=getappdata(volume,'Preview');volumePreview();
+    filled=getappdata(volume,'Plan');
+    assert(filled.Config.Zoom==1.3&&app.hSI.hRoiManager.scanZoomFactor==2);
+    assert(numel(filled.Tiles)==3&&filled.Config.TileOverlap_um==25);
+    edges=zeros(numel(filled.Tiles),2);
+    for t=1:numel(filled.Tiles)
+        tile=filled.Tiles(t);
+        s=tile.Segments{tile.Z==20};
+        assert(all(s(:,2)==s(:,4))&&all(s(:,3)-s(:,1)>300));
+        assert(all(abs(s(:))<=wpAblationFOV()/2-5));
+        assert(all(diff(s(:,2))>0&diff(s(:,2))<=filled.Sampling_um+1e-8));
+        edges(t,:)=[s(1,1) s(1,3)]+tile.XY(1);
+    end
+    assert(abs(edges(1,1))<1e-8&&abs(edges(end,2)-1250)<1e-8);
+    assert(all(abs(edges(1:end-1,2)-edges(2:end,1))<1e-8));
+    volumeStart=findobj(volume,'Tag','DesignStartAblation');volumeStart.ButtonPushedFcn(volumeStart,[]);
+    volumeResult=getappdata(volume,'Result');
+    assert(volumeResult.run.completedStrokes==filled.Strokes&&volumeResult.run.completedSegments==filled.Segments);
     disp('PASS: contour-only circles/polygons/meshes/channels, holes, single Z, tiling, blanked strokes, failure/cancel, review/start wiring');
     function blank(),blanked=true;end
     function moveXY(target),assert(blanked);xy=target;end
@@ -65,7 +164,7 @@ function testDesignContours()
     end
     function progress(~),assert(blanked,'Progress returned before beam blanking');end
     function result=runFake(~,p,cancelled,report)
-        assert(p.BlankBetweenSegments);r=wpExecuteChannelPlan(p,ops,cancelled,report);
+        r=wpExecuteChannelPlan(p,ops,cancelled,report);
         result=struct('status',r.status,'run',r);
     end
 end

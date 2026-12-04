@@ -55,7 +55,8 @@ function Exchange([string]$command) {
         $remaining = $until - $clock.ElapsedMilliseconds
         if ($remaining -le 0) { throw "Controller reply timed out for $command" }
         $port.ReadTimeout = [int]$remaining
-        $byte = $port.ReadByte()
+        try { $byte = $port.ReadByte() }
+        catch { throw "Controller read failed for $command : $($_.Exception.Message)" }
         if ($byte -eq 13) { return $reply.ToString().Trim() }
         if ($byte -ne 9 -and ($byte -lt 32 -or $byte -gt 126)) { throw 'Invalid serial reply byte' }
         [void]$reply.Append([char]$byte)
@@ -77,9 +78,9 @@ function Position {
     return @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
 }
 
-function CheckLimits {
+function CheckLimits([switch]$AllowActive) {
     $reply = Exchange 'LIMITS'
-    if ($reply -notmatch '^[0-9A-Fa-f]{1,2}$' -or [Convert]::ToInt32($reply,16) -ne $idleLimitByte) {
+    if ($reply -notmatch '^[0-9A-Fa-f]{1,2}$' -or (-not $AllowActive -and [Convert]::ToInt32($reply,16) -ne $idleLimitByte)) {
         throw "Controller limits unavailable or active ($reply)"
     }
 }
@@ -130,7 +131,7 @@ try {
         if ((Exchange 'VER') -cne $configData.version) { throw 'Controller version differs from configuration' }
     }
     if (Moving) { throw 'Controller moving at startup' }
-    CheckLimits
+    CheckLimits -AllowActive
     $position = Position
     if ($position[2] -lt $configData.minSteps -or $position[2] -gt $configData.maxSteps) {
         throw 'Initial position outside the commissioned Z envelope'

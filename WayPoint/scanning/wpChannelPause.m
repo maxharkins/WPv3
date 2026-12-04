@@ -1,5 +1,6 @@
-function wpChannelPause(app,cancelled)
+function wpChannelPause(app,cancelled,asyncZ)
 % Called at blanked finite-waveform or native slice boundaries.
+    if nargin<3,asyncZ=false;end
     drawnow;
     if cancelled() || app.isCancelled,error('WPChannel:Cancelled','Channel workflow cancelled.');end
     if ~app.isPaused,return;end
@@ -21,6 +22,6 @@ function wpChannelPause(app,cancelled)
     end
     if abs(wpGetTrackedZ(app)-z)>.1
         fprintf('[WP channel] Restoring zeroed sample Z to %g um after pause.\n',z);
-        wpMoveTrackedZ(app,z);
+        wpMoveTrackedZ(app,z,asyncZ);
     end
 end

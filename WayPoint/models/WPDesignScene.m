@@ -18,6 +18,11 @@ classdef WPDesignScene < handle
             end
             if changed,self.touch();end
         end
+        function setPolygonFill(self,index,fill)
+            validateattributes(fill,{'logical'},{'scalar'});
+            if ~strcmp(self.Objects{index}.Kind,'polygon'),error('WPDesign:Style','Select a polygon.');end
+            self.Objects{index}.FillEnabled=fill;self.touch();
+        end
         function setCircleStyle(self,index,fill,stroke,width)
             if ~strcmp(self.Objects{index}.Kind,'circle'),error('WPDesign:Style','Select a circle.');end
             validateattributes(fill,{'logical'},{'scalar'});validateattributes(stroke,{'logical'},{'scalar'});
@@ -122,14 +127,18 @@ classdef WPDesignScene < handle
                     f=[a b b+48;a b+48 a+48;repmat(97,48,1) b a;repmat(98,48,1) a+48 b+48];
             end
         end
-        function segments=section(self,index,z)
-            [v,f]=self.mesh(index);segments=zeros(0,4);tol=1e-8;
+        function segments=section(self,index,z,v,f)
+            if nargin<5,[v,f]=self.mesh(index);end
+            segments=zeros(0,4);tol=1e-8;
             if z<min(v(:,3))-tol||z>max(v(:,3))+tol,return;end
             if max(v(:,3))-min(v(:,3))<=tol
                 edges=freeBoundary(triangulation(f,v));
                 segments=[v(edges(:,1),1:2) v(edges(:,2),1:2)];return;
             end
-            for k=1:size(f,1)
+            faceZ=reshape(v(f(:),3),size(f));
+            active=min(faceZ,[],2)<z+tol & max(faceZ,[],2)>z-tol;
+            coplanar=all(abs(faceZ-z)<tol,2);
+            for k=find(active & ~coplanar).'
                 p=v(f(k,:),:);hits=zeros(0,2);
                 for e=1:3
                     a=p(e,:);b=p(mod(e,3)+1,:);da=a(3)-z;db=b(3)-z;
@@ -178,6 +187,8 @@ classdef WPDesignScene < handle
                     if isfield(o,'StrokeEnabled'),stroke=o.StrokeEnabled;end
                     if isfield(o,'StrokeWidth_um'),width=o.StrokeWidth_um;end
                     tmp.setCircleStyle(numel(tmp.Objects),fill,stroke,width);
+                elseif strcmp(o.Kind,'polygon')&&isfield(o,'FillEnabled')
+                    tmp.setPolygonFill(numel(tmp.Objects),o.FillEnabled);
                 end
             end
             for k=1:numel(value.Tiles)
