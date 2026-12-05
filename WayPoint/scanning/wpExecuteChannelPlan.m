@@ -20,6 +20,7 @@ function record = wpExecuteChannelPlan(plan,ops,cancelled,progress)
                     checkCancel();
                     if contour,ops.blank();end
                     ops.assertXY(plan.Tiles(t).XY);
+                    if isfield(ops,'activeWaveform'),ops.activeWaveform(t,z,si);end
                     ops.expose(paths{si});
                     ops.blank();record.completedSegments=record.completedSegments+counts(si);
                     record.completedStrokes=record.completedStrokes+1;

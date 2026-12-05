@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="561" viewBox="0 0 1060 561" role="img" aria-labelledby="title desc">
+<title id="title">WayPoint Pockels Calibration</title>
+<desc id="desc">Mockup of a recent calibration list with a selected plot preview and buttons to load or recalibrate.</desc>
+<defs>
+  <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#172438" flood-opacity=".17"/></filter>
+  <style>
+    text {font-family:'Segoe UI',Arial,sans-serif;fill:#19283b;font-size:15px}
+    .small {font-size:13px;fill:#52647a} .med {font-weight:600} .head {font-size:17px;font-weight:600}
+    .title {font-size:25px;font-weight:650} .mono {font-family:Consolas,monospace;font-size:12px;fill:#52647a}
+    .white {fill:#fff}
+  </style>
+</defs>
+<rect width="1060" height="561" fill="#e6ebf1"/>
+<rect x="34" y="27" width="992" height="507" rx="14" fill="#fff" filter="url(#shadow)"/>
+<text x="62" y="70" class="title">Pockels Calibration</text>
+<text x="62" y="95" class="small">Choose a saved calibration or run a new one.</text>
+<path d="M980 58l12 12m0-12-12 12" stroke="#52647a" stroke-width="1.7" stroke-linecap="round"/>
+<path d="M34 116h992M34 463h992" stroke="#dce3eb"/>
+<text x="62" y="149" class="head">Recent calibrations</text>
+<g transform="translate(0 -26)"><g transform="translate(0 0)"><rect x="62" y="190" width="334" height="53" rx="6" fill="#e9f2ff" stroke="#80aaf0"/><text x="79" y="213" class="med">experiment-name</text><text x="79" y="232" class="small">Sep 28, 2026 · 7:55:39 PM</text></g>
+<g transform="translate(0 57)"><rect x="62" y="190" width="334" height="53" rx="6" fill="#fff" stroke="#dce3eb"/><text x="79" y="213" class="med">alignment-check</text><text x="79" y="232" class="small">Sep 28, 2026 · 2:04:11 PM</text></g>
+<g transform="translate(0 114)"><rect x="62" y="190" width="334" height="53" rx="6" fill="#fff" stroke="#dce3eb"/><text x="79" y="213" class="med">power-series</text><text x="79" y="232" class="small">Sep 25, 2026 · 10:21:06 AM</text></g>
+<g transform="translate(0 171)"><rect x="62" y="190" width="334" height="53" rx="6" fill="#fff" stroke="#dce3eb"/><text x="79" y="213" class="med">raster-test</text><text x="79" y="232" class="small">Sep 24, 2026 · 4:48:02 PM</text></g>
+<g transform="translate(0 228)"><rect x="62" y="190" width="334" height="53" rx="6" fill="#fff" stroke="#dce3eb"/><text x="79" y="213" class="med">baseline</text><text x="79" y="232" class="small">Sep 22, 2026 · 9:16:44 AM</text></g>
+<path d="M367 215l4 4 8-9" fill="none" stroke="#225bc4" stroke-width="2" stroke-linecap="round"/>
+<rect x="426" y="190" width="572" height="281" rx="8" fill="#fff" stroke="#dce3eb"/>
+<text x="712" y="220" text-anchor="middle" class="med">Pockels cell power calibration</text>
+<path d="M505 250h457m-457 36h457m-457 36h457m-457 36h457M619 250v144m114-144v144m114-144v144m115-144v144" stroke="#e6ebf1"/>
+<path d="M505 250v144h457" fill="none" stroke="#8393a6"/>
+<g text-anchor="middle" class="small">
+  <text x="505" y="412">0</text><text x="619" y="412">25</text><text x="733" y="412">50</text><text x="847" y="412">75</text><text x="962" y="412">100</text>
+  <text x="733" y="435">Pockels Cell Command (%)</text>
+  <text transform="translate(452 322) rotate(-90)">Power (W)</text>
+</g>
+<g text-anchor="end">
+  <text x="495" y="398" class="small">0</text><text x="495" y="362" class="small">0.5</text><text x="495" y="326" class="small">1.0</text><text x="495" y="290" class="small">1.5</text><text x="495" y="254" class="small">2.0</text>
+</g>
+<path d="M505 392C580 392 650 370 733 325S889 258 962 258" fill="none" stroke="#b83d34" stroke-width="2.5"/>
+<path d="M505 393C580 393 650 380 733 353S889 313 962 313" fill="none" stroke="#24704f" stroke-width="2" stroke-dasharray="6 4"/>
+<g fill="#2461c7" stroke="#fff" stroke-width="1">
+  <circle cx="505" cy="392" r="4"/><circle cx="551" cy="389" r="4"/><circle cx="596" cy="380" r="4"/><circle cx="642" cy="366" r="4"/><circle cx="688" cy="346" r="4"/><circle cx="733" cy="325" r="4"/><circle cx="779" cy="302" r="4"/><circle cx="825" cy="285" r="4"/><circle cx="870" cy="270" r="4"/><circle cx="916" cy="262" r="4"/><circle cx="962" cy="258" r="4"/>
+</g>
+<circle cx="539" cy="454" r="3.5" fill="#2461c7"/><text x="550" y="458" class="small">Measured downstream</text>
+<path d="M695 454h19" stroke="#b83d34" stroke-width="2.5"/><text x="720" y="458" class="small">Downstream fit</text>
+<path d="M823 454h19" stroke="#24704f" stroke-width="2" stroke-dasharray="5 3"/><text x="848" y="458" class="small">Objective fit</text>
+</g>
+<g transform="translate(0 -55)">
+<g fill="#fff" stroke="#c4cfdd">
+  <rect x="62" y="534" width="118" height="38" rx="6"/>
+  <rect x="677" y="534" width="76" height="38" rx="6"/>
+  <rect x="763" y="534" width="104" height="38" rx="6"/>
+</g>
+<rect x="877" y="534" width="121" height="38" rx="6" fill="#245ac0"/>
+<g class="med" text-anchor="middle">
+  <text x="121" y="558">Browse files…</text><text x="715" y="558">Cancel</text><text x="815" y="558">Recalibrate</text><text x="937.5" y="558" class="white">Load Selected</text>
+</g>
+</g>
+</svg>

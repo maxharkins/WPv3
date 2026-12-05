@@ -6,7 +6,9 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
     validateattributes(cfg.Power_pct,{'numeric'},{'scalar','finite','>=',0,'<=',100});
     validateattributes(cfg.BeamOverlap,{'numeric'},{'scalar','finite','>=',0,'<=',.9});
     cfg.AllowUnsyncedBeam=logical(cfg.AllowUnsyncedBeam);
-    spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);span=min(cfg.FOV_um,1000)-10;
+    spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
+    if isfield(cfg,'XYResolution_um'),spacing=cfg.XYResolution_um;end
+    span=min(cfg.FOV_um,1000)-10;
     if span<=0,error('WPDesign:FOV','Calibrated FOV must exceed 10 um.');end
     if ~isfield(cfg,'TileOverlap_um'),cfg.TileOverlap_um=0;end
     validateattributes(cfg.TileOverlap_um,{'numeric'},{'scalar','real','finite','>=',0,'<',span});

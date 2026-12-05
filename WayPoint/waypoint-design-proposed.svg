@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="718" viewBox="0 0 1100 718" role="img" aria-label="Proposed WayPoint Design workspace">
+<defs><pattern id="grid" width="43" height="43" patternUnits="userSpaceOnUse"><path d="M43 0H0V43" fill="none" stroke="#373737" stroke-width="1"/></pattern>
+<style>text{font:14px 'Segoe UI',Arial,sans-serif;fill:#f0f0f0}.small{font-size:12px;fill:#c0c0c0}.bold{font-weight:650}.title{font-size:16px;font-weight:650}.btn{fill:#373737;stroke:#626262}.field{fill:#1e1e1e;stroke:#5d5d5d}.window{fill:#282828;stroke:#5f5f5f}.chart{fill:#1e1e1e;stroke:#5d5d5d}.accent{fill:#6fddd7}.dark{fill:#122a2c;font-weight:650}.line{stroke:#4e4e4e}.cyan{stroke:#6fddd7;fill:none}</style></defs>
+<rect width="1100" height="718" fill="#161616"/><g>
+<rect x="14" y="15" width="1072" height="688" rx="8" class="window"/><text x="28" y="42" class="title">WayPoint | Design</text><text x="1034" y="42" class="small">–   ×</text>
+<path d="M14 55h1072M14 82h1072M194 82v621M866 82v416M194 519h672M866 499h220" class="line"/>
+<g aria-label="Native Design menu bar">
+  <title>File: Import. Edit: Undo and Redo. View: Fit. Tools: Select, Channel, Circle, Polygon, and Mosaic. Settings: Advanced Settings. Calibration opens the calibration picker.</title>
+  <text x="28" y="73" class="small">File</text>
+  <text x="63" y="73" class="small">Edit</text>
+  <text x="100" y="73" class="small">View</text>
+  <text x="143" y="73" class="small">Tools</text>
+  <text x="188" y="73" class="small">Settings</text>
+  <text x="248" y="73" class="small">Calibration…</text>
+</g>
+<g transform="translate(0 -26)">
+<text x="28" y="135" class="bold">Objects</text><rect x="28" y="146" width="151" height="68" rx="3" class="field"/>
+<text x="37" y="170" class="small">Channel 1</text><rect x="30" y="176" width="147" height="24" rx="2" fill="#365b76"/><text x="37" y="193" class="small">Circle 1</text>
+<text x="28" y="272" class="bold">Images</text>
+<rect x="28" y="283" width="13" height="13" rx="2" class="field"/><path d="M31 290l3 3 5-7" class="cyan" stroke-width="1.6"/><text x="49" y="295" class="small">Show Mosaic</text><rect x="28" y="304" width="13" height="13" rx="2" class="field"/><path d="M31 311l3 3 5-7" class="cyan" stroke-width="1.6"/><text x="49" y="316" class="small">Show guides</text><rect x="28" y="325" width="13" height="13" rx="2" class="field"/><text x="49" y="337" class="small">Show other depths</text>
+<rect x="28" y="350" width="72" height="27" rx="4" class="btn"/><text x="64" y="368" text-anchor="middle" class="">Open…</text><rect x="107" y="350" width="72" height="27" rx="4" class="btn"/><text x="143" y="368" text-anchor="middle" class="">Save…</text>
+<rect x="28" y="383" width="151" height="27" rx="4" class="accent"/><text x="103.5" y="401" text-anchor="middle" class="dark">Grab mosaic</text><rect x="28" y="416" width="151" height="27" rx="4" class="btn"/><text x="103.5" y="434" text-anchor="middle" class="">Clear images</text>
+<text x="28" y="494" class="small">Stage XY  0, 0 µm</text>
+<rect x="211" y="128" width="632" height="383" rx="3" class="chart"/><rect x="212" y="129" width="630" height="381" fill="url(#grid)"/>
+<path d="M211 309h632M527 128v383" stroke="#575757" stroke-dasharray="4 5"/>
+<rect x="412" y="218" width="236" height="160" rx="2" fill="none" stroke="#78e2dd" stroke-width="2"/>
+<rect x="418" y="224" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/><rect x="490" y="224" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/><rect x="562" y="224" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/><rect x="418" y="296" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/><rect x="490" y="296" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/><rect x="562" y="296" width="76" height="76" fill="#68dad0" fill-opacity=".06" stroke="#70d8d0" stroke-opacity=".6"/>
+<path d="M451 331l136-62" stroke="#e8bd81" stroke-width="18" opacity=".45" stroke-linecap="round"/>
+<path d="M451 331l136-62" stroke="#ffd390" stroke-width="2" stroke-linecap="round"/>
+<circle cx="608" cy="333" r="27" fill="none" stroke="#f6be73" stroke-width="2"/>
+<text x="515" y="534" class="small">X (µm)</text><text x="225" y="321" transform="rotate(-90 225 321)" class="small">Y (µm)</text>
+<g aria-label="Ablation settings for selected planar object">
+  <text x="882" y="135" class="title">Ablation Settings</text>
+  <text x="882" y="155" class="small">Circle 1</text>
+  <text x="882" y="183" class="bold">Laser exposure</text>
+  <text x="882" y="209" class="small">PDT (ms)</text>
+  <rect x="997" y="193" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="209">0.01</text>
+  <text x="882" y="238" class="small">Power (%)</text>
+  <rect x="997" y="222" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="238">30</text>
+  <text x="882" y="267" class="small">Objective power</text>
+  <rect x="997" y="251" width="73" height="24" rx="4" fill="#333333" stroke="#5d5d5d"/>
+  <text x="1005" y="267" style="fill:#d0d0d0">120 mW</text>
+  <path d="M882 286h188" class="line"/>
+  <text x="882" y="307" class="bold">Resolution and depth</text>
+  <text x="882" y="333" class="small">XY resolution (µm)</text>
+  <rect x="997" y="317" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="333">0.8</text>
+  <text x="882" y="362" class="small">Z bound A (µm)</text>
+  <rect x="997" y="346" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="362">−4</text>
+  <text x="882" y="391" class="small">Z bound B (µm)</text>
+  <rect x="997" y="375" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="391">4</text>
+  <text x="882" y="420" class="small">Z step (µm)</text>
+  <rect x="997" y="404" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="420">2</text>
+  <path d="M882 439h188" class="line"/>
+  <text x="882" y="460" class="bold">Tiling</text>
+  <text x="882" y="486" class="small">Tile overlap (µm)</text>
+  <rect x="997" y="470" width="73" height="24" rx="4" class="field"/>
+  <text x="1005" y="486">10</text>
+</g>
+<rect x="28" y="513" width="151" height="65" rx="3" class="chart"/>
+<path d="M31 575h145M36 572l10-3 10-8 10-18 10-20 10 8 10 17 10 11 10 6 10 4 10 2 10 1 10 1 10 1" fill="none" stroke="#6fddd7"/>
+<text x="28" y="596" class="small">Black</text><text x="107" y="596" class="small">White</text>
+<rect x="28" y="602" width="72" height="23" rx="3" class="field"/><rect x="107" y="602" width="72" height="23" rx="3" class="field"/>
+<text x="36" y="618" class="small">0</text><text x="115" y="618" class="small">4095</text>
+<rect x="28" y="633" width="151" height="26" rx="4" class="btn"/><text x="103.5" y="651" text-anchor="middle" class="small">Auto (5–95%)</text>
+<text x="211" y="574" class="small">View Z</text><rect x="270" y="555" width="73" height="25" rx="3" class="field"/><text x="285" y="573" class="small">0 µm</text>
+<path d="M366 568h477" class="line"/><circle cx="604.5" cy="568" r="6" class="accent"/>
+<rect x="211" y="589" width="632" height="125" rx="3" class="chart"/><path d="M211 651.5h632" stroke="#575757" stroke-dasharray="4 5"/>
+<path d="M416 657.5h221" stroke="#e8bd81" stroke-width="7" opacity=".6"/>
+<text x="225" y="651.5" text-anchor="middle" transform="rotate(-90 225 651.5)" class="small">Z (µm)</text>
+<g aria-label="Ablation controls">
+  <path d="M866 525v204" class="line"/>
+  <text x="882" y="550" class="title">Ablation</text>
+  <rect x="882" y="560" width="54" height="28" rx="4" class="btn"/>
+  <rect x="942" y="560" width="68" height="28" rx="4" class="accent"/>
+  <rect x="1016" y="560" width="54" height="28" rx="4" class="btn"/>
+  <text x="909" y="578" text-anchor="middle" class="small">Slice</text>
+  <text x="976" y="578" text-anchor="middle" class="dark" style="font-size:12px">Resume</text>
+  <text x="1043" y="578" text-anchor="middle" class="small">Cancel</text>
+  <rect x="882" y="601" width="152" height="5" rx="2.5" fill="#505050"/>
+  <rect x="882" y="601" width="64" height="5" rx="2.5" class="accent"/>
+  <text x="1070" y="608" text-anchor="end" class="small">42%</text>
+  <text x="882" y="632" class="small">Started: 3:21 PM</text>
+  <text x="882" y="652" class="small">Ending: 3:29 PM</text>
+  <text x="882" y="672" class="small">Duration:</text>
+  <text x="882" y="690" class="small">8 min 24 s</text>
+  <svg x="988" y="618" width="82" height="82" viewBox="0 0 82 82" aria-label="Current waveform inside a square field of view">
+    <rect x=".5" y=".5" width="81" height="81" fill="#1e1e1e" stroke="#bdbdbd"/>
+    <path d="M12 17H62V24H18V31H69V38H15V45H71V52H23V59H63V66H29"
+      fill="none" stroke="#6fddd7" stroke-width="1.15" stroke-linejoin="round"/>
+  </svg>
+  <text x="882" y="716" class="small">Tile 2/4</text>
+  <text x="1070" y="716" text-anchor="end" class="small">Frame 5/12</text>
+</g>
+
+</g>
+</g>
+<g aria-label="Windows object context menu" transform="translate(111 145)">
+<rect x="2" y="3" width="149" height="122" rx="7" fill="#111111" opacity=".35"/>
+<rect width="149" height="122" rx="7" fill="#f7f7f7" stroke="#b7b7b7"/>
+<rect x="5" y="5" width="139" height="24" rx="4" fill="#e7e7e7"/>
+<text x="33" y="22" style="fill:#202020;font-size:13px">Duplicate</text><text x="33" y="48" style="fill:#202020;font-size:13px">Rename</text><text x="33" y="74" style="fill:#8a8a8a;font-size:13px">Group</text><text x="33" y="109" style="fill:#202020;font-size:13px">Delete</text>
+<path d="M7 86h135" stroke="#d3d3d3"/>
+<g fill="none" stroke="#424242" stroke-width="1.2"><rect x="12" y="12" width="10" height="10" rx="1"/><path d="M10 19V9h10M11 48l2-6 8-8 3 3-8 8zM12 101h10l-1 10h-8zM10 99h14m-10-2h6"/></g>
+<g fill="none" stroke="#8a8a8a"><rect x="11" y="64" width="10" height="8"/><path d="M14 72v3h10v-8h-3"/></g>
+</g>
+</svg>

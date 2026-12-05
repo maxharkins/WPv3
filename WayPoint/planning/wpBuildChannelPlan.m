@@ -16,6 +16,7 @@ function plan = wpBuildChannelPlan(a,b,cfg)
     fov=min(cfg.FOV_um,1000); span=fov-2*r-10;
     if span<=0, error('WPChannel:FOV','Diameter must be at least 10 um smaller than the calibrated FOV.'); end
     step=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
+    if isfield(cfg,'XYResolution_um'),step=cfg.XYResolution_um;end
     if cfg.Diameter_um/step*cfg.Dwell_s>0.5
         error('WPChannel:Duration','A raster line would exceed 0.5 seconds. Reduce dwell or diameter.');
     end

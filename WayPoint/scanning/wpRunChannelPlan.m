@@ -1,8 +1,13 @@
-function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
+function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,activeWaveform)
     if nargin<5,withinWorkflow=false;end
+    if nargin<6,activeWaveform=[];end
 % Real hardware adapter; called only by the explicit Start ablation action.
     if ~strcmpi(app.hSI.acqState,'idle'), error('WPChannel:Busy','ScanImage must be idle.'); end
-    [ablationFOV,ablationZoom]=wpAblationFOV();
+    if isfield(plan.Config,'Zoom')
+        [ablationFOV,ablationZoom]=wpAblationFOV(plan.Config.Zoom);
+    else
+        [ablationFOV,ablationZoom]=wpAblationFOV();
+    end
     if plan.Config.FOV_um>ablationFOV+1e-8
         error('WPChannel:FOV','Preview again using the calibrated zoom-%g ablation field.',ablationZoom);
     end
@@ -51,6 +56,9 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
         'AllowUnsyncedBeam',plan.Config.AllowUnsyncedBeam,'PrepositionSoftwareBeam',preposition};
     preparationOptions={'BeamWaistDiameter_um',plan.Config.BeamWaist_um,'OverlapFraction',plan.Config.BeamOverlap, ...
         'LeadIn_s',lead,'TailOut_s',tail,'OptimizeAO',~preposition};
+    if isfield(plan.Config,'XYResolution_um')
+        preparationOptions=[preparationOptions {'RasterSpacing_um',plan.Config.XYResolution_um}];
+    end
     setappdata(app.UIFigure,'WPStageScanActive',true);
     guard=onCleanup(@()finishChannel(app,beam,previousLock));
     try
@@ -73,6 +81,7 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow)
         ops=struct('blank',@blank,'moveXY',@moveXY,'moveZ',@moveZ, ...
             'assertXY',@assertXY,'expose',@expose,'pause',@pauseAtBoundary);
         ops.prepared=prepared;
+        if ~isempty(activeWaveform),ops.activeWaveform=activeWaveform;end
         if ~strcmpi(app.hSI.acqState,'idle'),error('WPChannel:Busy','ScanImage must be idle.');end
         result.run=wpExecuteChannelPlan(plan,ops,cancelled,@report);
     catch ME

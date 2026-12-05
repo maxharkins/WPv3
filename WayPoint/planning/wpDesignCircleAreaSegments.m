@@ -16,6 +16,7 @@ function segments=wpDesignCircleAreaSegments(o,cfg)
     if inner>0,smallest=inner+beamRadius;else,smallest=min(beamRadius/2,largest);end
     if smallest>largest+1e-9,error('WPDesign:StrokeWidth','The beam does not fit inside the requested stroke.');end
     spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
+    if isfield(cfg,'XYResolution_um'),spacing=cfg.XYResolution_um;end
     if o.FillEnabled
         % Keep nonzero chords at the poles and include a center row.
         extent=largest-min(1e-6,largest/2);

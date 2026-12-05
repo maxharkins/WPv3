@@ -16,7 +16,7 @@ function PockelsCalibration = pockelsCellPowerCalibration(hSI, varargin)
 %   'SavePath'         : MAT file path (optional, auto-generated when empty)
 %   'SaveDir'          : output folder (optional, auto-generated when empty)
 %   'FigureDPI'        : exported figure resolution (default 400)
-%   'ShowPlot'         : true/false (default true)
+%   'ShowPlot'         : show the plot window (default true); always saves PNG
 %   'RMSEThreshold'    : acceptance threshold in W (default 0.05)
 %
 % This workflow explicitly measures the transfer from power meter location
@@ -177,29 +177,32 @@ PockelsCalibration.equations = struct( ...
     'objective_W', 'P_obj_W = (A*sin(omega*Pct + phi) + D) / powerEfficiency', ...
     'objective_mW', 'P_obj_mW = 1000*(A*sin(omega*Pct + phi) + D)/powerEfficiency');
 
-fig = [];
-ax = [];
+visibility = 'off';
 if opts.ShowPlot
-    fig = figure('Name', 'Pockels Calibration', 'Color', 'w');
-    ax = axes(fig);
-    plot(ax, x, y, 'ko', 'MarkerFaceColor', [0.1 0.4 0.9], 'DisplayName', 'Measured downstream');
-    hold on;
-    xFine = linspace(0, 100, 500);
-    yFine = model(p, xFine);
-    plot(ax, xFine, yFine, 'r-', 'LineWidth', 1.5, 'DisplayName', 'Fit downstream');
-    yObjFine_mW = 1e3 .* (yFine ./ powerEfficiency);
-    plot(ax, xFine, yObjFine_mW ./ 1e3, '--', 'Color', [0 0.5 0], 'LineWidth', 1.2, ...
-        'DisplayName', 'Derived objective');
-    xlabel(ax, 'Pockels Cell Command (%)');
-    ylabel(ax, 'Power (W)');
-    title(ax, sprintf('Pockels Cell Calibration (RMSE = %.4f W downstream)', RMSE));
-    try
-        subtitle(ax, sprintf('Transfer factor = %.5fx (downstream/objective)', powerEfficiency));
-    catch
-    end
-    legend(ax, 'Location', 'best');
-    grid on;
+    visibility = 'on';
 end
+fig = figure('Name', 'Pockels Calibration', 'Color', 'w', 'Visible', visibility);
+if ~opts.ShowPlot
+    plotCleanup = onCleanup(@() delete(fig)); %#ok<NASGU>
+end
+ax = axes(fig);
+plot(ax, x, y, 'ko', 'MarkerFaceColor', [0.1 0.4 0.9], 'DisplayName', 'Measured downstream');
+hold(ax, 'on');
+xFine = linspace(0, 100, 500);
+yFine = model(p, xFine);
+plot(ax, xFine, yFine, 'r-', 'LineWidth', 1.5, 'DisplayName', 'Fit downstream');
+yObjFine_mW = 1e3 .* (yFine ./ powerEfficiency);
+plot(ax, xFine, yObjFine_mW ./ 1e3, '--', 'Color', [0 0.5 0], 'LineWidth', 1.2, ...
+    'DisplayName', 'Derived objective');
+xlabel(ax, 'Pockels Cell Command (%)');
+ylabel(ax, 'Power (W)');
+title(ax, sprintf('Pockels Cell Calibration (RMSE = %.4f W downstream)', RMSE));
+try
+    subtitle(ax, sprintf('Transfer factor = %.5fx (downstream/objective)', powerEfficiency));
+catch
+end
+legend(ax, 'Location', 'best');
+grid(ax, 'on');
 
 % ----- Save outputs (data + metadata + high-resolution figure) -----
 [outDir, baseStem] = resolveOutputPath(opts.SavePath, opts.SaveDir);
@@ -230,18 +233,13 @@ calibrationMeta.fit = struct( ...
     'RMSEAccepted', RMSE < opts.RMSEThreshold);
 calibrationMeta.paths = struct('mat', savePath, 'metadataTxt', metaPath, 'figurePng', figPath);
 
-save(savePath, 'PockelsCalibration', 'calibrationMeta');
-writeMetadataLog(metaPath, PockelsCalibration, calibrationMeta, opts);
-
-if opts.ShowPlot && ~isempty(fig) && isgraphics(ax)
-    try
-        % Export only the main axes to avoid the "too much of figure" export issue.
-        exportgraphics(ax, figPath, 'Resolution', opts.FigureDPI);
-    catch
-        % Fallback for older MATLAB variants.
-        print(fig, figPath, '-dpng', sprintf('-r%d', round(opts.FigureDPI)));
-    end
+try
+    exportgraphics(ax, figPath, 'Resolution', opts.FigureDPI);
+catch
+    print(fig, figPath, '-dpng', sprintf('-r%d', round(opts.FigureDPI)));
 end
+writeMetadataLog(metaPath, PockelsCalibration, calibrationMeta, opts);
+save(savePath, 'PockelsCalibration', 'calibrationMeta');
 
 PockelsCalibration.paths = calibrationMeta.paths;
 PockelsCalibration.generatedAt_local = calibrationMeta.generatedAt_local;
@@ -266,9 +264,7 @@ end
 fprintf('\nCalibration saved:\n');
 fprintf('  MAT:      %s\n', savePath);
 fprintf('  Metadata: %s\n', metaPath);
-if opts.ShowPlot
-    fprintf('  Figure:   %s\n', figPath);
-end
+fprintf('  Figure:   %s\n', figPath);
 end
 
 function power = percentToPowerModel(percent, A, omega, phi, D)

@@ -27,7 +27,12 @@ function mosaic = wpBuildChannelMosaic(plan,zoom,overlap,fullZ,zstep)
     % includes the channel radius above/below that span.
     zlo=min(plan.A(3),plan.B(3));zhi=max(plan.A(3),plan.B(3));
     if fullZ,zlo=zlo-r;zhi=zhi+r;end
-    zs=linspace(zhi,zlo,ceil((zhi-zlo)/zstep)+1);
+    if isfield(plan.Config,'ScanImageZ_um')
+        zs=plan.Config.ScanImageZ_um;
+        validateattributes(zs,{'numeric'},{'real','finite','vector','nonempty'});
+    else
+        zs=linspace(zhi,zlo,ceil((zhi-zlo)/zstep)+1);
+    end
     z=repmat({zs},size(xy,1),1);
     if sum(cellfun(@numel,z))>20000,error('WPChannel:MosaicSize','Mosaic exceeds 20000 slices. Increase imaging Z spacing.');end
     mosaic=struct('XY',xy,'Z',{z},'Zoom',zoom,'FOV_um',fov,'Overlap',overlap,'Region_um',[lo hi]);
