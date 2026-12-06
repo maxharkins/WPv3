@@ -1,10 +1,11 @@
-function panel = wpDesignAblationPanel(root, win, app, scene, bg, fg, checkpoint)
+function panel = wpDesignAblationPanel(root, win, app, design, connected, bg, fg, checkpoint)
 % Shared ablation recipe and inline run controls for the Design workspace.
-connected = ~isempty(app);
+scene = design.hScene;
 defaults = struct('Zoom',1.3,'DeepFirst',true,'BeamWaist',0.8,'BeamOverlap',0);
 advanced = getpref('WayPointDesign','Ablation',defaults);
-plan = [];
-planRevision = -1;
+plan = [];  % Current object during preview or playback.
+objectIndex = 1;
+completedBeforeObject = 0;
 selected = 0;
 selectionKey = [];
 running = false;
@@ -21,11 +22,13 @@ simulator = [];
 settings = uigridlayout(root,[13 2]);
 settings.Layout.Row=1; settings.Layout.Column=3;
 settings.BackgroundColor=bg;
-settings.RowHeight={25,21,20,25,25,25,20,25,25,25,25,25,25};
+settings.RowHeight={20,24,20,25,25,25,20,25,25,25,25,25,25};
 settings.ColumnWidth={'1x',76};
 settings.RowSpacing=5;
 titleRow(settings,1,'Ablation Settings');
-selection = titleRow(settings,2,'All objects');
+selection = titleRow(settings,2,'Default scan settings');
+selection.FontSize = 13;
+selection.FontColor = [.78 .82 .83];
 titleRow(settings,3,'Laser exposure');
 pdt = field(settings,4,'PDT (ms)',0.01,[0.0001 Inf]);
 power = field(settings,5,'Power (%)',20 * ~connected,[0 100]);
@@ -43,6 +46,9 @@ overlap = field(settings,13,'Tile overlap (µm)',10,[0 Inf]);
 zA.Tag='DesignObjectZA';zB.Tag='DesignObjectZB';diameter.Tag='DesignChannelDiameter';
 zStepLabel = findobj(settings,'Type','uilabel','Text','Z interval (µm)');
 inputs = [pdt,power,xy,zStep,zA,zB,diameter,overlap];
+if isempty(design.DefaultScanSettings)
+    design.DefaultScanSettings = readRecipe();
+end
 
 run = uigridlayout(root,[5 1]);
 run.Layout.Row=2;run.Layout.Column=3;run.BackgroundColor=bg;
@@ -66,8 +72,14 @@ box = line(wave,NaN,NaN,'Color',[.72 .72 .72],'PickableParts','none');
 trace = line(wave,NaN,NaN,'Color',[.25 .8 .8],'PickableParts','none');
 counts = uilabel(run,'FontColor',fg,'FontSize',11);counts.Layout.Row=5;counts.Layout.Column=1;
 panel=struct('Select',@selectObject,'Advanced',@openAdvanced,'RefreshPower',@refreshPower, ...
-    'Running',@isRunning,'Cancel',@requestCancel,'Dispose',@dispose);
-selectObject(0);refreshPower();updateDetails();
+    'Running',@isRunning,'Cancel',@requestCancel,'Dispose',@dispose,'DefaultRecipe',@()design.DefaultScanSettings);
+selectObject(0);
+if design.PlanIsCurrent
+    estimate = design.hScanPlan.Duration_s;
+    selectPreparedObject(1);
+    startButton.Enable = 'on';
+end
+updateDetails();
 
     function h=titleRow(parent,row,value)
         h=uilabel(parent,'Text',value,'FontWeight','bold','FontColor',fg);
@@ -83,7 +95,7 @@ selectObject(0);refreshPower();updateDetails();
 
     function selectObject(index)
         if running,return;end
-        if ~isempty(plan) && scene.Revision~=planRevision,resetPlan();end
+        if ~design.PlanIsCurrent, invalidatePreview(); end
         selected=index;
         kind='';
         if index>0,kind=scene.Objects{index}.Kind;end
@@ -101,7 +113,24 @@ selectObject(0);refreshPower();updateDetails();
             if channel,zALabel.Text='Z at A (µm)';zBLabel.Text='Z at B (µm)';end
             if mesh,zALabel.Text='Min Z (µm)';end
         end
-        if index>0,selection.Text=scene.Objects{index}.Name;else,selection.Text='All objects';end
+        if index > 0
+            name = scene.Objects{index}.Name;
+            selection.Text = sprintf('%d. %s',index,name);
+            selection.Tooltip = sprintf('%s · %d of %d in scan order',name,index,numel(scene.Objects));
+            if ~isempty(scene.scanGroup(index))
+                selection.Text = [selection.Text '  (grouped)'];
+            end
+        else
+            selection.Text = 'Default scan settings';
+            selection.Tooltip = '';
+        end
+        recipe = scene.scanSettings(index,design.DefaultScanSettings);
+        pdt.Value = recipe.PDT_ms;
+        power.Value = recipe.Power_pct;
+        xy.Value = recipe.XYResolution_um;
+        zStep.Value = recipe.ZStep_um;
+        overlap.Value = recipe.TileOverlap_um;
+        refreshPower();
         key=[index scene.Revision];
         if index>0 && ~isequal(key,selectionKey)
             object=scene.Objects{index};
@@ -117,24 +146,40 @@ selectObject(0);refreshPower();updateDetails();
         selectionKey=key;
     end
 
+    function recipe = readRecipe()
+        recipe = struct('PDT_ms',pdt.Value,'Power_pct',power.Value, ...
+            'XYResolution_um',xy.Value,'ZStep_um',zStep.Value,'TileOverlap_um',overlap.Value);
+    end
+
     function edit(src,~)
-        if any(src==[zA,zB,diameter]) && selected>0
-            object=scene.Objects{selected};
+        if running, return; end
+        if selected > 0
             checkpoint();
-            switch object.Kind
-                case 'channel'
-                    object.Points(:,3)=[zA.Value;zB.Value];
-                    object.Diameter=diameter.Value;
-                case {'circle','polygon'}
-                    object.ZRange=sort([zA.Value,zB.Value]);
-                    if strcmp(object.Kind,'circle'),object.Points(3)=mean(object.ZRange);end
-                case 'mesh'
-                    object.Points(:,3)=object.Points(:,3)+(zA.Value-min(object.Points(:,3)));
+            if any(src==[zA,zB,diameter])
+                object = scene.Objects{selected};
+                switch object.Kind
+                    case 'channel'
+                        object.Points(:,3) = [zA.Value;zB.Value];
+                        object.Diameter = diameter.Value;
+                    case {'circle','polygon'}
+                        object.ZRange = sort([zA.Value,zB.Value]);
+                        if strcmp(object.Kind,'circle'), object.Points(3)=mean(object.ZRange); end
+                    case 'mesh'
+                        object.Points(:,3) = object.Points(:,3)+(zA.Value-min(object.Points(:,3)));
+                end
+                scene.Objects{selected} = object;
+                scene.touch();
+            else
+                scene.setScanSettings(selected,readRecipe());
             end
-            scene.Objects{selected}=object;scene.touch();
-            refresh=getappdata(win,'Refresh');if ~isempty(refresh),refresh();end
+            refresh = getappdata(win,'Refresh');
+            if ~isempty(refresh), refresh(); end
+        else
+            design.DefaultScanSettings = readRecipe();
+            scene.touch();
         end
-        resetPlan();refreshPower();
+        invalidatePreview();
+        refreshPower();
     end
 
     function refreshPower()
@@ -155,39 +200,35 @@ selectObject(0);refreshPower();updateDetails();
 
     end
 
-    function resetPlan()
-        plan=[];planRevision=-1;estimate=0;started=NaT;completed=0;previewKey=[0 0];
+    function invalidatePreview()
+        plan=[];estimate=0;started=NaT;completed=0;previewKey=[0 0];
         startButton.Enable='off';progress.Value=0;
         set(box,'XData',NaN,'YData',NaN);set(trace,'XData',NaN,'YData',NaN);
         updateDetails();
     end
 
     function slice(~,~)
-        resetPlan();
+        if running, return; end
+        design.clearPlan();
+        invalidatePreview();
         try
-            [fov,zoom]=wpAblationFOV(advanced.Zoom);
-            cfg=struct('ZStep_um',zStep.Value,'BeamWaist_um',advanced.BeamWaist, ...
-                'BeamOverlap',advanced.BeamOverlap/100,'XYResolution_um',xy.Value, ...
-                'Dwell_s',pdt.Value/1000,'Power_pct',power.Value,'FOV_um',fov,'Zoom',zoom, ...
-                'TileOverlap_um',overlap.Value,'AllowUnsyncedBeam',false);
-            candidate=wpBuildDesignScenePlan(scene,cfg);
-            if ~advanced.DeepFirst
-                for k=1:numel(candidate.Tiles)
-                    for fieldName=["Z","Segments","StrokePaths","StrokeEdges"]
-                        if isfield(candidate.Tiles,fieldName)
-                            candidate.Tiles(k).(fieldName)=flip(candidate.Tiles(k).(fieldName));
-                        end
-                    end
-                end
-            end
-            candidate.Estimate=wpEstimateChannelTime(candidate);
-            plan=candidate;planRevision=scene.Revision;
-            estimate=mean(plan.Estimate.AblationRange_s);
-            tile=1;frame=1;showWaveform();updateDetails();
+            design.prepare(design.DefaultScanSettings,advanced);
+            estimate = design.hScanPlan.Duration_s;
+            selectPreparedObject(1);
             startButton.Enable='on';
+            updateDetails();
         catch ME
-            resetPlan();uialert(win,ME.message,'Slice');
+            design.clearPlan();
+            invalidatePreview();
+            uialert(win,ME.message,'Slice');
         end
+    end
+
+    function selectPreparedObject(index)
+        objectIndex = index;
+        plan = design.hScanPlan.Objects{index};
+        tile=1;frame=1;completed=0;previewKey=[0 0];
+        showWaveform();
     end
 
     function startPause(~,~)
@@ -197,23 +238,58 @@ selectObject(0);refreshPower();updateDetails();
             if paused,startButton.Text='Resume';else,startButton.Text='Pause';end
             return;
         end
-        if isempty(plan)||planRevision~=scene.Revision,resetPlan();return;end
-        if connected && plan.Config.Power_pct<=0
-            uialert(win,'Set ablation power above zero and slice again.','Ablation');return;
+        if ~design.PlanIsCurrent, invalidatePreview(); return; end
+        queue = design.hScanPlan.Objects;
+        if connected
+            zeroPower = find(cellfun(@(part)part.Config.Power_pct<=0,queue),1);
+            if ~isempty(zeroPower)
+                uialert(win,sprintf('Set power above zero for object %d (%s) and slice again.', ...
+                    zeroPower,queue{zeroPower}.DesignObject.Name),'Ablation');
+                return;
+            end
+            if isequal(getappdata(app.UIFigure,'WPStageScanActive'),true)
+                uialert(win,'A WayPoint scan is already active.','Ablation');
+                return;
+            end
         end
-        running=true;paused=false;cancelled=false;completed=0;tile=1;frame=1;
+        running=true;paused=false;cancelled=false;completedBeforeObject=0;
+        design.beginRun();
         started=datetime('now','Format','h:mm a');
         startButton.Text='Pause';cancelButton.Enable='on';sliceButton.Enable='off';
-        set(inputs,'Enable','off');progress.Value=0;showWaveform(1);updateDetails();
+        set(inputs,'Enable','off');progress.Value=0;
+        selectPreparedObject(1);
+        design.setRunStatus(1,'Running');
+        updateDetails();
         if ~connected
             simulator=timer('ExecutionMode','fixedSpacing','Period',.22,'BusyMode','drop','TimerFcn',@simulate);
             start(simulator);return;
         end
+        setappdata(app.UIFigure,'WPStageScanActive',true);
+        runGuard = onCleanup(@finishConnectedRun); %#ok<NASGU>
         app.isCancelled=false;wpSetChannelPaused(app,false);
         try
-            wpRunChannelPlan(app,plan,@()cancelled,@report,false,@activeWaveform);
+            for index = 1:numel(queue)
+                if isCancelled(), break; end
+                selectPreparedObject(index);
+                design.setRunStatus(index,'Running');
+                wpRunChannelPlan(app,plan,@isCancelled,@report,true,@activeWaveform);
+                design.setRunStatus(index,'Completed');
+                completedBeforeObject = completedBeforeObject + plan.Strokes;
+                updateProgress(0);
+            end
         catch ME
-            if ~cancelled && isgraphics(win),uialert(win,ME.message,'Ablation');end
+            if strcmp(ME.identifier,'WPChannel:Cancelled')
+                design.setRunStatus(objectIndex,'Cancelled');
+            else
+                design.setRunStatus(objectIndex,'Failed');
+                if isgraphics(win),uialert(win,ME.message,'Ablation');end
+            end
+        end
+    end
+
+    function finishConnectedRun()
+        if isvalid(app) && isgraphics(app.UIFigure)
+            setappdata(app.UIFigure,'WPStageScanActive',false);
         end
         finish();
     end
@@ -223,15 +299,26 @@ selectObject(0);refreshPower();updateDetails();
         if paused,return;end
         current=wpChannelLayerPaths(plan.Tiles(tile),frame,isContour());
         completed=completed+numel(current);
-        progress.Value=min(1,completed/max(1,plan.Strokes));
+        updateProgress(completed);
         if frame<numel(plan.Tiles(tile).Z)
             frame=frame+1;
         elseif tile<numel(plan.Tiles)
             tile=tile+1;frame=1;
         else
-            finish();return;
+            design.setRunStatus(objectIndex,'Completed');
+            completedBeforeObject = completedBeforeObject + plan.Strokes;
+            if objectIndex == numel(design.hScanPlan.Objects)
+                finish();return;
+            end
+            selectPreparedObject(objectIndex+1);
+            design.setRunStatus(objectIndex,'Running');
         end
         showWaveform();updateDetails();
+    end
+
+    function updateProgress(objectStrokes)
+        total = sum(cellfun(@(part)part.Strokes,design.hScanPlan.Objects));
+        progress.Value = min(1,(completedBeforeObject+objectStrokes)/max(1,total));
     end
 
     function report(record)
@@ -239,7 +326,7 @@ selectObject(0);refreshPower();updateDetails();
         if record.tile>0 && record.layer>0 && ~strcmp(record.status,'Preparing waveforms')
             tile=record.tile;frame=record.layer;
         end
-        progress.Value=min(1,record.completedStrokes/max(1,plan.Strokes));updateDetails();
+        updateProgress(record.completedStrokes);updateDetails();
     end
 
     function activeWaveform(currentTile,currentFrame,stroke)
@@ -270,9 +357,13 @@ selectObject(0);refreshPower();updateDetails();
 
     function updateDetails()
         if isempty(plan)
-            timeLabel.Text='';counts.Text='';return;
+            timeLabel.Text='';counts.Text='';
+            if ~isempty(design.hScanPlan), counts.Text='Needs re-slice'; end
+            return;
         end
-        counts.Text=sprintf('Tile %d/%d     Frame %d/%d',tile,numel(plan.Tiles),frame,numel(plan.Tiles(tile).Z));
+        counts.Text=sprintf('Object %d/%d · %s · Tile %d/%d · Z %d/%d', ...
+            objectIndex,numel(design.hScanPlan.Objects),design.RunStatus{objectIndex}, ...
+            tile,numel(plan.Tiles),frame,numel(plan.Tiles(tile).Z));
         if isnat(started)
             timeLabel.Text=['Duration: ' durationText(estimate)];
         else
@@ -282,9 +373,16 @@ selectObject(0);refreshPower();updateDetails();
         end
     end
 
+    function tf = isCancelled()
+        tf = cancelled || (connected && (~isvalid(app) || app.isCancelled));
+    end
+
     function requestCancel()
         cancelled=true;
-        if running && ~connected,finish();end
+        if running && ~connected
+            design.setRunStatus(objectIndex,'Cancelled');
+            finish();
+        end
     end
 
     function finish()
@@ -292,7 +390,7 @@ selectObject(0);refreshPower();updateDetails();
         if connected && isvalid(app),wpSetChannelPaused(app,false);end
         if ~isgraphics(win),return;end
         startButton.Text='Start';cancelButton.Enable='off';sliceButton.Enable='on';set(inputs,'Enable','on');
-        if planRevision~=scene.Revision,resetPlan();end
+        if ~design.PlanIsCurrent, invalidatePreview(); else, updateDetails(); end
     end
 
     function dispose()
@@ -329,8 +427,12 @@ selectObject(0);refreshPower();updateDetails();
             next=struct('Zoom',zoomField.Value,'DeepFirst',logical(direction.Value), ...
                 'BeamWaist',waist.Value,'BeamOverlap',beamOverlap.Value);
             setpref('WayPointDesign','Ablation',next);advanced=next;
-            if abs(xy.Value-oldSpacing)<1e-8,xy.Value=advanced.BeamWaist*(1-advanced.BeamOverlap/100);end
-            delete(popup);resetPlan();
+            if abs(design.DefaultScanSettings.XYResolution_um-oldSpacing)<1e-8
+                design.DefaultScanSettings.XYResolution_um=advanced.BeamWaist*(1-advanced.BeamOverlap/100);
+            end
+            scene.touch();
+            delete(popup);
+            selectObject(selected);
         end
     end
 end

@@ -1,18 +1,20 @@
-function plan=wpBuildDesignScenePlan(scene,cfg)
+function plan=wpBuildDesignScenePlan(scene,cfg,indices)
 % Plan every object in scene order using one exposure recipe.
     if isempty(scene.Objects)
         error('WPDesign:Selection','Add an object to the scene.');
     end
-    objectPlans=cell(size(scene.Objects));
-    for i=1:numel(scene.Objects)
-        object=scene.Objects{i};
+    if nargin < 3, indices = 1:numel(scene.Objects); end
+    objectPlans = cell(size(indices));
+    for i = 1:numel(indices)
+        index = indices(i);
+        object = scene.Objects{index};
         if strcmp(object.Kind,'channel')
             channelCfg=cfg;
             channelCfg.Diameter_um=object.Diameter;
             objectPlan=wpBuildChannelPlan(object.Points(1,:),object.Points(2,:),channelCfg);
             objectPlan.DesignObject=object;
         else
-            objectPlan=wpBuildDesignContourPlan(scene,i,cfg);
+            objectPlan=wpBuildDesignContourPlan(scene,index,cfg);
         end
         objectPlans{i}=objectPlan;
     end

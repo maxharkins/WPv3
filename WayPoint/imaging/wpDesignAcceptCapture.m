@@ -3,15 +3,22 @@ function added=wpDesignAcceptCapture(app,capture,phase)
     if nargin<3,phase='capture';end
     wpMosaicHardwareTrace('designer_accept_enter',struct('phase',phase));
     added=0;
-    scene=getappdata(app.UIFigure,'WPDesignScene');
+    if isobject(app) && isprop(app,'hDesign')
+        scene = app.hDesign.hScene;
+    else
+        scene = getappdata(app.UIFigure,'WPDesignScene');
+    end
     md=capture.metadata;
     if ~all(isfield(md,{'xyz_um','fov_um'}))
         error('WPDesign:CaptureMetadata','Captured image is missing measured XYZ or calibrated field of view.');
     end
     if isempty(scene)||~isvalid(scene)
-        scene=WPDesignScene;scene.ViewZ=md.xyz_um(3);
-        setappdata(app.UIFigure,'WPDesignScene',scene);
+        scene = WPDesignScene;
     end
+    if isempty(scene.Objects) && isempty(scene.Tiles)
+        scene.ViewZ = md.xyz_um(3);
+    end
+    setappdata(app.UIFigure,'WPDesignScene',scene);
     if isfield(capture,'pageIndex')&&~isempty(capture.pageIndex)
         pages=capture.pageIndex;
         % One first-channel frame per acquired plane; preserve measured Z.

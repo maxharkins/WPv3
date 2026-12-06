@@ -36,7 +36,7 @@ function testDesignWorkspace()
     win=wpOpenDesignWorkspace([]);windowGuard=onCleanup(@()deleteIfValid(win));
     uiScene=getappdata(win,'Scene');uiScene.restore(scene.snapshot());refresh=getappdata(win,'Refresh');refresh();
     select=getappdata(win,'Select');select(1);drawnow;
-    list=findobj(win,'Tag','DesignObjects');assert(numel(list.Items)==3);
+    list=findobj(win,'Tag','DesignObjects');assert(numel(list.Data.Names)==3);
     z=findobj(win,'Tag','DesignZ');assert(z.Value==105);
     bottom=findobj(win,'Tag','DesignField_bottom');assert(strcmp(bottom.Visible,'off'));
     select(2);assert(strcmp(bottom.Visible,'on'));

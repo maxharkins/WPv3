@@ -160,6 +160,54 @@ classdef WPDesignScene < handle
             end
             self.Tiles{end+1}=tile;self.touch();
         end
+        function recipe = scanSettings(self,index,defaults)
+            recipe = defaults;
+            if index == 0 || ~isfield(self.Objects{index},'ScanSettings')
+                return;
+            end
+            settings = self.Objects{index}.ScanSettings;
+            for name = string(fieldnames(defaults)).'
+                if isfield(settings,name)
+                    recipe.(name) = settings.(name);
+                end
+            end
+        end
+
+        function group = scanGroup(self,index)
+            group = '';
+            if isfield(self.Objects{index},'ScanGroup')
+                group = self.Objects{index}.ScanGroup;
+            end
+        end
+
+        function setScanSettings(self,index,recipe)
+            group = self.scanGroup(index);
+            members = index;
+            if ~isempty(group)
+                members = find(arrayfun(@(k)strcmp(self.scanGroup(k),group),1:numel(self.Objects)));
+            end
+            for k = members
+                self.Objects{k}.ScanSettings = recipe;
+            end
+            self.touch();
+        end
+
+        function groupScanSettings(self,indices,recipe)
+            group = tempname;
+            for k = indices(:).'
+                self.Objects{k}.ScanGroup = group;
+                self.Objects{k}.ScanSettings = recipe;
+            end
+            self.touch();
+        end
+
+        function ungroupScanSettings(self,indices)
+            for k = indices(:).'
+                self.Objects{k}.ScanGroup = '';
+            end
+            self.touch();
+        end
+
         function value=snapshot(self)
             value=struct('Version',1,'Objects',{self.Objects},'Tiles',{self.Tiles},'ViewZ',self.ViewZ);
         end
@@ -181,6 +229,8 @@ classdef WPDesignScene < handle
                     otherwise,error('WPDesign:Scene','Unknown object kind.');
                 end
                 tmp.Objects{end}.Name=char(o.Name);
+                if isfield(o,'ScanSettings'), tmp.Objects{end}.ScanSettings=o.ScanSettings; end
+                if isfield(o,'ScanGroup'), tmp.Objects{end}.ScanGroup=o.ScanGroup; end
                 if strcmp(o.Kind,'circle')
                     fill=false;stroke=true;width=0;
                     if isfield(o,'FillEnabled'),fill=o.FillEnabled;end

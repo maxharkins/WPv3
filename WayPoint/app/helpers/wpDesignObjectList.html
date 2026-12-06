@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+html,body { margin:0; height:100%; background:#363636; color:#ececec; font:13px system-ui,sans-serif; }
+#list { box-sizing:border-box; height:100%; overflow:auto; outline:none; padding-bottom:6px; }
+.row { box-sizing:border-box; height:28px; display:flex; gap:6px; padding:4px 5px; align-items:center; cursor:grab; user-select:none; border-top:2px solid transparent; border-bottom:2px solid transparent; }
+.row[aria-selected=true] { background:#345150; }
+.handle,.number { color:#9eb7b6; flex:none; }
+.name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.before { border-top-color:#7bdbd7; }
+.after { border-bottom-color:#7bdbd7; }
+.empty { display:block; color:#ccc; padding:5px; }
+</style>
+</head>
+<body>
+<div id="list" tabindex="0" role="listbox" aria-label="Scan order" aria-multiselectable="true"></div>
+<script>
+function setup(component) {
+    const list = document.getElementById('list');
+    let chosen = [], anchor = 0, dragged = [], target = 0, dragRevision = 0, revision = 0, signature = '';
+    const asList = value => Array.isArray(value) ? value : value == null ? [] : [value];
+    const send = (name, data) => component.sendEventToMATLAB(name, data);
+    const select = () => send('select', {Indices: chosen, Revision: revision});
+    const markers = () => {
+        for (const row of list.querySelectorAll('.row')) {
+            row.setAttribute('aria-selected', chosen.includes(+row.dataset.index));
+        }
+    };
+    const clearDrop = () => {
+        list.querySelectorAll('.before,.after').forEach(row => row.classList.remove('before','after'));
+    };
+    function draw() {
+        const data = component.Data;
+        if (!data || data.Revision == null) return;
+        const names = asList(data.Names);
+        const next = JSON.stringify([data.Revision, names]);
+        revision = data.Revision;
+        chosen = asList(data.Selection).map(Number);
+        if (next === signature) { markers(); return; }
+        signature = next;
+        list.replaceChildren();
+        if (!names.length) {
+            const empty = document.createElement('span');
+            empty.className = 'empty';
+            empty.textContent = 'No objects';
+            list.append(empty);
+        }
+        names.forEach((name, i) => {
+            const index = i + 1;
+            const row = document.createElement('div');
+            row.className = 'row';
+            row.dataset.index = index;
+            row.draggable = true;
+            row.setAttribute('role','option');
+            row.title = name + ' · drag to change scan order';
+            for (const [className,text] of [['handle','⠿'],['number',index + '.'],['name',name]]) {
+                const span = document.createElement('span');
+                span.className = className;
+                span.textContent = text;
+                row.append(span);
+            }
+            row.addEventListener('click', event => {
+                list.focus({preventScroll:true});
+                if (event.shiftKey && anchor) {
+                    const low = Math.min(anchor,index), high = Math.max(anchor,index);
+                    chosen = Array.from({length:high-low+1},(_,k) => low+k);
+                } else if (event.metaKey || event.ctrlKey) {
+                    chosen = chosen.includes(index) ? chosen.filter(item => item !== index) : [...chosen,index];
+                    anchor = index;
+                } else {
+                    chosen = [index];
+                    anchor = index;
+                }
+                markers();
+                select();
+            });
+            row.addEventListener('dragstart', event => {
+                dragRevision = revision;
+                dragged = chosen.includes(index) ? [...chosen] : [index];
+                event.dataTransfer.setData('text/plain', String(index));
+                event.dataTransfer.effectAllowed = 'move';
+            });
+            row.addEventListener('dragend', () => { dragged = []; target = 0; clearDrop(); });
+            list.append(row);
+        });
+        markers();
+    }
+    list.addEventListener('dragover', event => {
+        if (!dragged.length) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const row = event.target.closest('.row') || list.lastElementChild;
+        if (!row || !row.dataset.index) return;
+        const rect = row.getBoundingClientRect();
+        const after = event.clientY >= rect.top+rect.height/2;
+        target = +row.dataset.index + Number(after);
+        clearDrop();
+        row.classList.add(after ? 'after' : 'before');
+    });
+    list.addEventListener('drop', event => {
+        event.preventDefault();
+        if (dragged.length && target) send('reorder',{Indices:dragged,Target:target,Revision:dragRevision});
+        dragged = []; target = 0; clearDrop();
+    });
+    list.addEventListener('keydown', event => {
+        let command;
+        if (event.key === 'Delete' || event.key === 'Backspace') command = 'delete';
+        if (event.ctrlKey || event.metaKey) {
+            command = ({c:'copy',v:'paste',d:'duplicate',z:event.shiftKey?'redo':'undo'})[event.key.toLowerCase()] || command;
+        }
+        if (command) { event.preventDefault(); event.stopPropagation(); send('command',command); }
+    });
+    component.addEventListener('DataChanged', draw);
+    draw();
+}
+</script>
+</body>
+</html>

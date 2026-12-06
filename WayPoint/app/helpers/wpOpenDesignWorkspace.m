@@ -2,19 +2,28 @@ function win=wpOpenDesignWorkspace(app)
 % Nonmodal spatial editor with explicit reference-image acquisition actions.
 % wpOpenDesignWorkspace([]) opens a hardware-free editor for testing.
     if nargin<1,app=[];end
-    connected=~isempty(app);
-    if connected
-        old=getappdata(app.UIFigure,'WPDesignWorkspace');
-        if ~isempty(old)&&isgraphics(old),figure(old);win=old;return;end
-        scene=getappdata(app.UIFigure,'WPDesignScene');
+    hosted = ~isempty(app);
+    connected = hosted && ~(isobject(app) && isprop(app,'Debug') && app.Debug);
+    if hosted && isobject(app) && isprop(app,'hDesign')
+        design = app.hDesign;
     else
-        scene=[];
+        scene = [];
+        if hosted, scene = getappdata(app.UIFigure,'WPDesignScene'); end
+        if isempty(scene), scene = WPDesignScene; end
+        design = WPDesignController(scene);
+    end
+    if isgraphics(design.hWindow)
+        win = design.hWindow; figure(win); return;
     end
     wpMosaicHardwareTrace('start_design_session',struct('connected',connected));
-    if isempty(scene),scene=WPDesignScene;end
+    scene = design.hScene;
     scene.ensureCircleStyles();
     win=uifigure('Name','WayPoint | Design','Position',[100 100 1250 820],'Tag','WPDesignWorkspace');
-    if connected
+    if ~connected, win.Name = 'WayPoint | Design (Offline)'; end
+    design.hWindow = win;
+    inspector = [];
+    if hosted
+        % The legacy readers used by capture tools still see the same handles.
         setappdata(app.UIFigure,'WPDesignWorkspace',win);
         setappdata(app.UIFigure,'WPDesignScene',scene);
         parentListener=addlistener(app.UIFigure,'ObjectBeingDestroyed',@(~,~)delete(win));
@@ -56,9 +65,9 @@ function win=wpOpenDesignWorkspace(app)
             'ButtonPushedFcn',@(~,~)changeTool(name));
     end
     objectsHeading=label(left,'Objects');objectsHeading.Layout.Row=3;
-    objects=uilistbox(left,'Items',{},'ValueChangedFcn',@pickObject, ...
-        'Tag','DesignObjects','Multiselect','on','BackgroundColor',[.21 .21 .21],'FontColor',fg);
-    objects.Tooltip='Select an object to edit its properties.';
+    objects = uihtml(left,'HTMLSource',fullfile(fileparts(mfilename('fullpath')),'wpDesignObjectList.html'), ...
+        'Tag','DesignObjects','HTMLEventReceivedFcn',@objectListEvent);
+    objectClipboard = {};
     objects.Layout.Row=4;objects.Layout.Column=1;
     imagesHeading=label(left,'Images');imagesHeading.Layout.Row=6;imagesHeading.Layout.Column=1;
     visibility=uigridlayout(left,[3 1]);visibility.Padding=0;visibility.RowSpacing=0;
@@ -104,7 +113,7 @@ function win=wpOpenDesignWorkspace(app)
     end
     ax.Toolbar.Visible='on';disableDefaultInteractivity(ax);
     ax.ButtonDownFcn=@canvasDown;
-    ablation=wpDesignAblationPanel(root,win,app,scene,bg,fg,@checkpoint);
+    ablation=wpDesignAblationPanel(root,win,app,design,connected,bg,fg,@checkpoint);
     depth=uigridlayout(root,[2 3]);depth.Layout.Row=2;depth.Layout.Column=2;
     depth.RowHeight={28,'1x'};depth.ColumnWidth={48,90,'1x'};depth.BackgroundColor=bg;
     label(depth,'View Z');
@@ -126,6 +135,12 @@ function win=wpOpenDesignWorkspace(app)
     menu=uimenu(win,'Text','Edit');
     uimenu(menu,'Text','Undo','MenuSelectedFcn',@(~,~)safe(@undo));
     uimenu(menu,'Text','Redo','MenuSelectedFcn',@(~,~)safe(@redo));
+    uimenu(menu,'Text','Copy objects','MenuSelectedFcn',@(~,~)safe(@copyObjects));
+    uimenu(menu,'Text','Paste objects','MenuSelectedFcn',@(~,~)safe(@pasteObjects));
+    uimenu(menu,'Text','Duplicate objects','MenuSelectedFcn',@(~,~)safe(@duplicate));
+    uimenu(menu,'Text','Delete objects','MenuSelectedFcn',@(~,~)safe(@removeObject));
+    uimenu(menu,'Text','Group selected recipes','MenuSelectedFcn',@(~,~)safe(@groupSelection));
+    uimenu(menu,'Text','Ungroup selected recipes','MenuSelectedFcn',@(~,~)safe(@ungroupSelection));
     menu=uimenu(win,'Text','View');
     uimenu(menu,'Text','Fit','MenuSelectedFcn',@(~,~)safe(@fitView));
     menu=uimenu(win,'Text','Tools');
@@ -138,12 +153,20 @@ function win=wpOpenDesignWorkspace(app)
     objectMenu=uicontextmenu(win,'ContextMenuOpeningFcn',@updateObjectMenu);
     duplicateItem=uimenu(objectMenu,'Text','Duplicate','MenuSelectedFcn',@(~,~)safe(@duplicate));
     renameItem=uimenu(objectMenu,'Text','Rename','MenuSelectedFcn',@(~,~)safe(@renameSelection));
-    uimenu(objectMenu,'Text','Group','Enable','off');
+    groupItem = uimenu(objectMenu,'Text','Group scan settings','MenuSelectedFcn',@(~,~)safe(@groupSelection));
+    ungroupItem = uimenu(objectMenu,'Text','Ungroup scan settings','MenuSelectedFcn',@(~,~)safe(@ungroupSelection));
+    debugMenu = uimenu(win,'Text','Debug');
+    uimenu(debugMenu,'Text','Inspect scan plan…','MenuSelectedFcn',@(~,~)inspectPlan());
+    toolbar = axtoolbar(ax,{'zoomin','zoomout','pan','rotate','restoreview'});
+    icon = fullfile(matlabroot,'toolbox','matlab','icons','tool_zoom_in.png');
+    axtoolbarbtn(toolbar,'push','Icon',icon,'Tooltip','Debug: Inspect scan plan', ...
+        'ButtonPushedFcn',@(~,~)inspectPlan());
     deleteItem=uimenu(objectMenu,'Text','Delete','Separator','on','MenuSelectedFcn',@(~,~)safe(@removeObject));
     objects.ContextMenu=objectMenu;
     ax.ContextMenu=objectMenu;
     if connected,setappdata(app.UIFigure,'WPDesignRefresh',@render);end
     % Testable public handles: no application/hardware callbacks hidden in tests.
+    setappdata(win,'DesignController',design);
     setappdata(win,'Scene',scene);setappdata(win,'Refresh',@render);setappdata(win,'Select',@selectIndex);
     setappdata(win,'SetMosaicRegion',@setMosaicRegion);
     setappdata(win,'SetMosaicSettings',@setMosaicSettings);
@@ -178,6 +201,25 @@ function win=wpOpenDesignWorkspace(app)
             end
         end
     end
+    function inspectPlan()
+        if isgraphics(inspector), figure(inspector); return; end
+        inspector = wpOpenDesignScanInspector(design,selected);
+    end
+    function groupSelection()
+        if ablation.Running() || numel(objectSelection)<2, return; end
+        indices = objectSelection(:).';
+        if ismember(selected,indices), indices = [selected indices(indices~=selected)]; end
+        recipe = scene.scanSettings(indices(1),ablation.DefaultRecipe());
+        checkpoint();
+        scene.groupScanSettings(indices,recipe);
+        render();
+    end
+    function ungroupSelection()
+        if ablation.Running() || isempty(objectSelection), return; end
+        checkpoint();
+        scene.ungroupScanSettings(objectSelection);
+        render();
+    end
     function checkpoint()
         undoStack{end+1}=scene.snapshot();if numel(undoStack)>30,undoStack(1)=[];end
         redoStack={};dirty=true;
@@ -193,10 +235,55 @@ function win=wpOpenDesignWorkspace(app)
         selected=min(selected,numel(scene.Objects));dirty=true;render();
     end
     function selectIndex(i),selected=i;objectSelection=i;mosaicSelected=false;render();end
-    function pickObject(~,~)
-        mosaicSelected=false;
-        objectSelection=str2double(objects.Value);selected=0;if ~isempty(objectSelection),selected=objectSelection(1);end
-        render();
+    function objectListEvent(~,event)
+        data = event.HTMLEventData;
+        switch event.HTMLEventName
+            case 'select'
+                if data.Revision ~= scene.Revision, return; end
+                objectSelection = validIndices(data.Indices);
+                selected = 0;
+                if ~isempty(objectSelection), selected = objectSelection(1); end
+                mosaicSelected = false;
+                render();
+            case 'reorder'
+                if data.Revision ~= scene.Revision || ablation.Running(), return; end
+                moved = validIndices(data.Indices);
+                target = data.Target;
+                n = numel(scene.Objects);
+                if isempty(moved) || target < 1 || target > n+1, return; end
+                moved = sort(moved);
+                order = setdiff(1:n,moved,'stable');
+                before = order < target;
+                order = [order(before) moved order(~before)];
+                if isequal(order,1:n), return; end
+                checkpoint();
+                scene.Objects = scene.Objects(order);
+                objectSelection = find(ismember(order,moved));
+                selected = objectSelection(1);
+                scene.touch();
+                render();
+            case 'command'
+                runObjectCommand(char(data));
+        end
+    end
+
+    function indices = validIndices(values)
+        if isempty(values), indices = []; return; end
+        indices = unique(double(values(:).'),'stable');
+        indices = indices(indices >= 1 & indices <= numel(scene.Objects) & indices == fix(indices));
+    end
+
+    function runObjectCommand(command)
+        switch command
+            case 'copy', safe(@copyObjects);
+            case 'paste', safe(@pasteObjects);
+            case 'duplicate', safe(@duplicate);
+            case 'delete', safe(@removeObject);
+            case 'undo', safe(@undo);
+            case 'redo', safe(@redo);
+            case 'group', safe(@groupSelection);
+            case 'ungroup', safe(@ungroupSelection);
+        end
     end
     function changeTool(newMode)
         mode=newMode;pending=[];show3D=false;disableDefaultInteractivity(ax);view(ax,2);
@@ -222,7 +309,7 @@ function win=wpOpenDesignWorkspace(app)
         if strcmp(win.SelectionType,'alt')
             if index>0 && ~ismember(index,objectSelection)
                 selected=index;objectSelection=index;
-                objects.Value={num2str(index)};ablation.Select(index);
+                render();
             end
             return;
         end
@@ -329,8 +416,17 @@ function win=wpOpenDesignWorkspace(app)
         switch event.Key
             case 'escape',pending=[];drag=[];mode='Select';render();
             case 'return',if strcmp(mode,'Polygon'),safe(@finishPolygon);end
-            case 'delete',safe(@removeObject);
-            case 'z',if ismember('control',event.Modifier),undo();end
+            case {'delete','backspace'},runObjectCommand('delete');
+            otherwise
+                if ~any(ismember({'control','command'},event.Modifier)), return; end
+                switch event.Key
+                    case 'c',runObjectCommand('copy');
+                    case 'v',runObjectCommand('paste');
+                    case 'd',runObjectCommand('duplicate');
+                    case 'z'
+                        if ismember('shift',event.Modifier),runObjectCommand('redo');
+                        else,runObjectCommand('undo');end
+                end
         end
     end
     function setZ(value)
@@ -437,10 +533,13 @@ function win=wpOpenDesignWorkspace(app)
         if show3D,view(ax,3);zlabel(ax,'Z (µm)');else,view(ax,2);end
         ax.YDir='normal';ax.XLim=xl;ax.YLim=yl;
         n=numel(scene.Objects);
-        left.RowHeight{4}=max(36,min(150,10+18*n));
-        objects.ItemsData={};objects.Items=cellfun(@(o)o.Name,scene.Objects,'UniformOutput',false);
-        objects.ItemsData=arrayfun(@num2str,1:n,'UniformOutput',false);
-        objectSelection=objectSelection(objectSelection>=1 & objectSelection<=n);if numel(objectSelection)<2||~ismember(selected,objectSelection),objectSelection=selected(selected>=1 & selected<=n);end;objects.Value=arrayfun(@num2str,objectSelection,'UniformOutput',false);
+        % Match the CSS row height and padding in wpDesignObjectList.html.
+        visibleRows = min(6,max(1,n));
+        left.RowHeight{4} = 28*visibleRows + 6;
+        objectSelection = validIndices(objectSelection);
+        if ~ismember(selected,objectSelection), objectSelection = validIndices(selected); end
+        objects.Data = struct('Names',{cellfun(@(o)o.Name,scene.Objects,'UniformOutput',false)}, ...
+            'Selection',objectSelection,'Revision',scene.Revision);
         wpMosaicHardwareTrace('designer_inspector_enter');
         ablation.Select(selected);zedit.Value=scene.ViewZ;updateSlider();
         % Flush graphics without dispatching hover/timer/acquisition callbacks
@@ -532,6 +631,8 @@ function win=wpOpenDesignWorkspace(app)
         rendering=false;
     end
     function updateObjectMenu(~,~)
+        groupItem.Enable=onoff(~ablation.Running() && numel(objectSelection)>1);
+        ungroupItem.Enable=onoff(~ablation.Running() && any(arrayfun(@(k)~isempty(scene.scanGroup(k)),objectSelection)));
         duplicateItem.Enable=onoff(~isempty(objectSelection));
         renameItem.Enable=onoff(isscalar(objectSelection));
         deleteItem.Enable=onoff(~isempty(objectSelection));
@@ -544,21 +645,43 @@ function win=wpOpenDesignWorkspace(app)
         checkpoint();scene.Objects{idx}.Name=strtrim(answer{1});scene.touch();render();
     end
     function removeObject()
-        if isempty(objectSelection),return;end
+        if isempty(objectSelection)||ablation.Running(),return;end
         checkpoint();scene.Objects(objectSelection)=[];objectSelection=[];selected=0;scene.touch();render();
     end
+    function copyObjects()
+        if isempty(objectSelection), return; end
+        objectClipboard = copiesFromSelection();
+    end
+
+    function copies = copiesFromSelection()
+        indices = sort(objectSelection);
+        copies = scene.Objects(indices);
+        for k = 1:numel(copies)
+            copies{k}.ScanSettings = scene.scanSettings(indices(k),ablation.DefaultRecipe());
+            copies{k}.ScanGroup = '';
+        end
+    end
+
+    function pasteObjects()
+        insertCopies(objectClipboard);
+    end
+
     function duplicate()
-        if isempty(objectSelection),return;end
+        insertCopies(copiesFromSelection());
+    end
+
+    function insertCopies(copies)
+        if isempty(copies) || ablation.Running(), return; end
         checkpoint();
-        originals=objectSelection;
-        objectSelection=numel(scene.Objects)+(1:numel(originals));
-        for k=1:numel(originals)
-            copy=scene.Objects{originals(k)};
-            copy.Name=[copy.Name ' copy'];
-            scene.Objects{end+1}=copy;
+        objectSelection = numel(scene.Objects)+(1:numel(copies));
+        for k = 1:numel(copies)
+            copy = copies{k};
+            copy.Name = [copy.Name ' copy'];
+            scene.Objects{end+1} = copy;
             scene.transform(objectSelection(k),[10 10 0],[1 1 1],0);
         end
-        selected=objectSelection(1);render();
+        selected = objectSelection(1);
+        render();
     end
     function calibrate()
         if connected,handleCalibratePockelCellButton(app);else,handleCalibratePockelCellButton(win);end
@@ -741,6 +864,8 @@ function win=wpOpenDesignWorkspace(app)
         end
     end
     function cleanupWorkspace()
+        if isgraphics(inspector), delete(inspector); end
+        design.hWindow = [];
         ablation.Dispose();
         if ~isempty(stageTimer)&&isvalid(stageTimer),stop(stageTimer);delete(stageTimer);end
     end
@@ -758,7 +883,7 @@ function win=wpOpenDesignWorkspace(app)
             return;
         end
         if connected&&isgraphics(app.UIFigure),setappdata(app.UIFigure,'WPDesignRefresh',[]);end
-        if connected&&isvalid(parentListener),delete(parentListener);end
+        if hosted&&isvalid(parentListener),delete(parentListener);end
         delete(win);
         wpMosaicHardwareTrace('designer_close_return');
     end

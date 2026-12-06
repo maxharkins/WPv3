@@ -35,15 +35,18 @@ function initializeApp(hWP)
     
     hWP.hStage = Stage(hWP, [NaN NaN 0]);
     
-    hWP.hSI = evalin('base', 'hSI');
-    hWP.hSICtl = evalin('base', 'hSICtl');
-    try
-        zNow = double(hWP.hSI.hMotors.samplePosition(3));
-        if isfinite(zNow)
-            hWP.hStage.Position(3) = zNow;
+    hWP.hDesign = WPDesignController;
+    if ~hWP.Debug
+        hWP.hSI = evalin('base', 'hSI');
+        hWP.hSICtl = evalin('base', 'hSICtl');
+        try
+            zNow = double(hWP.hSI.hMotors.samplePosition(3));
+            if isfinite(zNow)
+                hWP.hStage.Position(3) = zNow;
+            end
+        catch
+            % Keep the initial display Z when motor telemetry is unavailable.
         end
-    catch
-        % Leave default stage Z at 0 if ScanImage motor query is unavailable.
     end
 
     % COM5 belongs exclusively to the standalone service. WP never opens it.
@@ -79,13 +82,22 @@ function initializeApp(hWP)
    
     refreshPlot(hWP);
     axis(hWP.Axes_XYZ, 'equal');
-    wpInitializeStageClient(hWP);
+    if hWP.Debug
+        hWP.UIFigure.Name = [hWP.UIFigure.Name ' (Offline Debug)'];
+        controls = [hWP.Move_Backward_Button hWP.Move_Forward_Button hWP.Move_Left_Button ...
+            hWP.Move_Right_Button hWP.Move_Down_Button hWP.Move_Up_Button ...
+            hWP.Calibrate_Pockel_Cell_Button hWP.Start_Line_Scan_Button];
+        set(controls,'Enable','off');
+        hWP.Stage_Position_Edit_Field.Editable = 'off';
+    else
+        wpInitializeStageClient(hWP);
+    end
     designMenu=uimenu(hWP.UIFigure,'Text','Design');
     uimenu(designMenu,'Text','Design workspace…', ...
         'MenuSelectedFcn',@(~,~)wpOpenDesignWorkspace(hWP));
     uimenu(designMenu,'Text','STL ablation overlap…', ...
         'MenuSelectedFcn',@(~,~)wpOpenMeshExposureSettings(hWP));
-    if isprop(hWP,'Extrusion_Grid_2')
+    if ~hWP.Debug && isprop(hWP,'Extrusion_Grid_2')
         channelButton=uibutton(hWP.Extrusion_Grid_2,'Text','Two-point channel ablation...', ...
             'ButtonPushedFcn',@(~,~)wpOpenChannelPlanner(hWP));
         channelButton.Layout.Row=2;

@@ -1,7 +1,10 @@
 # Design workspace
 
 Open **Design → Design workspace** in WP, or run `wpOpenDesignWorkspace(hWP)`.
-For hardware-free editing, run `wpOpenDesignWorkspace([])`.
+For the full app without hardware, start MATLAB with WayPoint on the path, run
+`hWP = WP(Debug=true)`, then open Design. You can also open the standalone
+editor with `wpOpenDesignWorkspace([])`. In either offline mode, Start
+simulates playback and Grab mosaic is disabled.
 
 - Select **Channel**, click two endpoints, then edit endpoint XYZ and diameter.
 - Select **Polygon**, click vertices, then Enter to finish. Set Z min/max.
@@ -97,7 +100,24 @@ a vector editor first. SVG physical size and extrusion are entered in microns.
 
 ## Planning and execution
 
-Add the objects to the scene, then choose **Review** → **Preview path** → **START ABLATION**.
+Select an object to edit its PDT, power, XY resolution, Z interval, and
+tile overlap. Select multiple objects and use **Group scan settings** in the
+right-click menu to copy the first selected object's settings to the group.
+Further recipe edits apply to the whole group. **Ungroup scan settings**
+keeps each object's current values and lets you edit them independently.
+Object settings and group membership are saved with the scene.
+
+Drag rows in the **Objects** list to change execution order. The numbers update
+to match the new order. Use Delete or Backspace to remove the selection.
+Copy, paste, and duplicate use Ctrl (Windows) or Command (macOS) with C, V,
+and D, or the **Edit** menu. Copies stay within the Design window, keep their
+current scan settings, and start outside the original settings group.
+
+Click **Slice** to prepare all objects. Open **Debug → Inspect scan plan…**
+or use the canvas toolbar to browse any prepared object, tile, and Z layer.
+The inspector shows the prepared recipe and plots the tile-local strokes
+with start and end markers. Click **Start** to run the prepared queue.
+
 Channels fill the cylinder with lengthwise serpentine sweeps per tile and Z layer.
 Sweeps meet at a shared seam where tile fields overlap. Circles
 use their Fill/Stroke settings. Enable **Fill** on a polygon to rasterize
@@ -105,14 +125,14 @@ its interior. The beam blanks between raster groups when a turn would cross
 a hole or concave edge. Polygons with Fill disabled and imported meshes
 expose slice contours, including inner hole boundaries.
 
-Review freezes all scene geometry and applies one recipe to the batch. Set
-power, dwell, beam diameter, beam overlap and Z step. Recipe edits invalidate the
-preview. Start processes objects in scene order through the stage bounds,
-position checks, Z guard and scan lock. Overlapping objects are planned
-independently and can expose the same region more than once. Pause/cancel take effect after the
-current finite stroke. Channel volume records use the `design-volume-` prefix.
-Contour records use `design-contour-`. Both use the central galvo field
-calibrated at zoom 1.3 independently of ScanImage's imaging zoom.
+Slice freezes the effective settings and paths for each object. Edits to
+the scene or recipe require a new Slice. Start runs one object through all
+its tiles and Z layers before moving to the next in scene order. Overlapping
+objects can expose the same region in separate passes. A failure or cancellation
+stops the queue. The inspector shows each object's run status after Refresh.
+Channel volume records use the `design-volume-` prefix. Contour records use
+`design-contour-`. Both use the calibrated ablation field at the Design zoom,
+independently of ScanImage's imaging zoom.
 Vertical circles and polygons share the same tiled XY paths across their Z
 planes. Start prepares AO waveforms before the first stage move and reuses them
 when consecutive layers of a tile have identical XY paths. Each Z plane still
@@ -124,17 +144,26 @@ Every independent contour stroke is blanked before travel and after exposure.
 Connected edges form one continuous contour per tile and Z plane. A circle
 that fits in one field of view is one closed scan, not 96 separate edge scans.
 A filled circle uses one serpentine raster per tile and Z plane. A thick
-stroke without fill uses concentric passes. Both derive spacing from the
-beam diameter and overlap. Beam-center paths are inset by the beam
+stroke without fill uses concentric passes. Both use the object’s XY resolution. Beam-center paths are inset by the beam
 radius so the footprint follows the requested disk/ring boundaries. A stroke
 cannot be thinner than the beam; width 0 uses a single contour automatically.
 Large objects are split into nonoverlapping XY tile regions, without exposing
-connectors between them. Legacy software beam timing holds the galvos at the first
-exposure sample with the beam off before enabling exposure. Review enables the
-legacy fallback by default.
+connectors between them.
 
 The separate two-point channel planner remains available for its existing
 filled-channel workflow.
+
+## Open investigation: playback coordinate discrepancy (2026-12-05)
+
+The main UI's `scanning/wpPlayLineScanChunk.m` applies
+`flipud(chunk.xy + [-55 16])` before calling `playPreexistingPathSIStyle`:
+it shifts XY by -55 µm in X and +16 µm in Y, then reverses point order.
+Design's `scanning/wpRunChannelPlan.m` passes its planned tile-local paths
+to the same player without that shift or reversal. This difference is
+suspected to be unintended; its calibration/history and physical alignment
+need investigation before deciding which behavior is correct.
+
+Recorded at the user's request. Do not change either playback behavior yet.
 
 `testDesignWorkspace` exercises geometry, transforms, extrusion closure,
 save/load, SVG validation, measured image planes, UI state and channel handoff
