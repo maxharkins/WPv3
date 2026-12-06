@@ -1,8 +1,8 @@
 # Design workspace
 
-Open **Design → Design workspace** in WP, or run `wpOpenDesignWorkspace(hWP)`.
+WayPoint opens directly into Design. The main window stays hidden.
 For the full app without hardware, start MATLAB with WayPoint on the path, run
-`hWP = WP(Debug=true)`, then open Design. You can also open the standalone
+`hWP = WP(Debug=true)`. You can also open the standalone
 editor with `wpOpenDesignWorkspace([])`. In either offline mode, Start
 simulates playback and Grab mosaic is disabled.
 

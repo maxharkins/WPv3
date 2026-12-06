@@ -1,4 +1,5 @@
 function initializeApp(hWP)
+    hWP.UIFigure.Visible = 'off';
     hWP.plotAxes.plotStyle.stage2D = {'EdgeColor', 'g', 'LineWidth', 2};
     hWP.plotAxes.plotStyle.stage3D = {'Color', 'g', 'LineWidth', 4};
     hWP.plotAxes.plotStyle.nodes   = {'Color', 'r', 'LineStyle', 'none', 'Marker', '.'};
@@ -103,4 +104,5 @@ function initializeApp(hWP)
         channelButton.Layout.Row=2;
         channelButton.Layout.Column=[1 2];
     end
+    wpOpenDesignWorkspace(hWP,true);
 end

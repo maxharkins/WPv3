@@ -4,8 +4,10 @@ function testDesignScanQueue()
     appCleanup = onCleanup(@()delete(app)); %#ok<NASGU>
     assert(app.Debug && isempty(app.hSI) && isempty(app.hSICtl));
     assert(~isappdata(app.UIFigure,'WPStageClient'));
-    win = wpOpenDesignWorkspace(app);
     design = app.hDesign;
+    win = design.hWindow;
+    assert(isgraphics(win) && strcmp(win.Visible,'on') && strcmp(app.UIFigure.Visible,'off'));
+    assert(isequal(wpOpenDesignWorkspace(app),win));
     assert(isequal(design.hWindow,win));
     scene = design.hScene;
     scene.addCircle([0 0],15,[0 4]);

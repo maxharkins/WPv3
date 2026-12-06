@@ -1,7 +1,8 @@
-function win=wpOpenDesignWorkspace(app)
+function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
 % Nonmodal spatial editor with explicit reference-image acquisition actions.
 % wpOpenDesignWorkspace([]) opens a hardware-free editor for testing.
     if nargin<1,app=[];end
+    if nargin<2,closeAppWithWindow=false;end
     hosted = ~isempty(app);
     connected = hosted && ~(isobject(app) && isprop(app,'Debug') && app.Debug);
     if hosted && isobject(app) && isprop(app,'hDesign')
@@ -885,6 +886,7 @@ function win=wpOpenDesignWorkspace(app)
         if connected&&isgraphics(app.UIFigure),setappdata(app.UIFigure,'WPDesignRefresh',[]);end
         if hosted&&isvalid(parentListener),delete(parentListener);end
         delete(win);
+        if closeAppWithWindow && hosted && isvalid(app), delete(app); end
         wpMosaicHardwareTrace('designer_close_return');
     end
 end
