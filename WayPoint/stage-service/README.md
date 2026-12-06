@@ -43,9 +43,18 @@ text while the user is editing.
 
 Manual arrow clicks retain only the newest pending jog, which expires after
 500 ms. Stop, disconnect, and faults discard pending jogs. Scan readiness stays
-strict; the display allows 1000 ms before marking telemetry stale. The MATLAB
-client uses ordered asynchronous .NET socket writes rather than MATLAB's
-tcpclient callback machinery.
+strict; the display allows 1000 ms before marking telemetry stale. A dedicated
+.NET worker owns all TCP reads/writes, ACKs and 0.5-second heartbeats. It never
+calls MATLAB. Telemetry replaces a single immutable snapshot; command events
+remain in a separate bounded queue until MATLAB consumes them. MATLAB reads
+the current snapshot directly, even when its receive/display timers have been
+stopped. All outbound requests share one native FIFO and increasing ID allocator.
+Closing a client releases its worker/socket before its MATLAB timers.
+
+The first stage connection builds `StageTransport.cs` into
+`build/WayPoint.StageTransport.dll` with the Windows .NET Framework C# compiler,
+then loads it with `NET.addAssembly`. No extra MATLAB toolbox or package is
+required. Restart MATLAB after updating an already-loaded transport assembly.
 
 From MATLAB, once WP and the service are running:
 
@@ -120,9 +129,8 @@ effort controlled stop is issued for uncertain active motion; software cannot
 guarantee a physical stop after cable loss. Reconnect only inspects and polls.
 
 Loss of the controlling TCP client requests stop of an active move. A client
-heartbeat absent for 3 seconds also requests stop. Long MATLAB execution can
-delay client heartbeats; finite acquisition chunks should therefore finish
-before the next move is requested. The service opens the serial port and
+heartbeat absent for 3 seconds also requests stop. Heartbeats measure native
+transport liveness and continue during long MATLAB execution. The service opens the serial port and
 discovers the controller when a TCP client connects. After the last client
 disconnects and any pending controlled stop resolves or faults, the service
 releases the port and waits on localhost without polling the controller.
@@ -132,14 +140,24 @@ client gets fresh controller discovery and XY readback.
 State contains a session, sequence, monotonic service timestamp, UTC timestamp,
 reported XY and ages, requested target, motion/connection validity, active move
 ID, limits, errors, configuration, and timings. Completion and fault events are
-separate from telemetry. Only one unacknowledged state frame is sent per client;
-newer state replaces the waiting snapshot. Events have a bounded queue and an
-overflow disconnects the client. This prevents MATLAB stalls from accumulating
-outdated telemetry. On resume the client acknowledges the old frame and gets
-the newest snapshot. It also estimates state age from monotonic timestamps.
+separate from telemetry. The existing v1 wire protocol still allows one
+unacknowledged state frame per client, with newer state replacing the waiting
+snapshot. The native worker continuously consumes and ACKs frames independently
+of MATLAB scheduling. Its latest-state slot never accumulates history. Its
+event queue is limited to 256 entries; overflow faults/closes the connection
+rather than silently losing completion/fault events. Outbound queues and input
+frame sizes are also bounded. Disconnection/session changes never replay moves.
+Monotonic service/native timestamps preserve sample age even while MATLAB is
+blocked; neither receipt nor a heartbeat makes old hardware readings fresh.
+Control readiness has no catch-up sleep. The 500 ms client and 300 ms service
+freshness limits remain unchanged. Stale errors include connection/sample ages.
+Mosaic post-slice position checks consume waiting telemetry and fail immediately
+if it is stale. The existing pre-trigger check may refresh telemetry for up to
+two seconds. The completed slice's controller session must still match, and the
+stage must be idle at the planned XY within 2 um.
 
-WP has separate receive, connection-maintenance, and 4 Hz display paths. Receive
-processing only caches messages. Display updates changed text and existing
+WP retains MATLAB timers for importing command events, reconnecting and the
+4 Hz display. These timers no longer service network I/O. Display updates changed text and existing
 outline graphics while idle, with no call to refreshPlot. Full scene rebuilds
 record `WPFullPlotRebuildCount` and `WPLastFullPlotRebuild_ms` in figure appdata.
 
@@ -164,13 +182,14 @@ Event phases: accepted, dispatched, moving, settling, completed, stopping,
 stopped, rejected, unknown. State progress is reported with active_id, measured
 position, and target. Clients must ACK each consumed state to get newer state;
 events do not need ACKs. PING is required during motion, at least every second.
-The MATLAB client sends it at 0.5-second intervals. Disconnecting a client loses
+The native transport sends it at 0.5-second intervals. Disconnecting a client loses
 its pending result; recovery requires state refresh and a deliberate new request.
 
 ## Validation and performance
 
 ```powershell
 ./stage-service/build.ps1                # also runs C++ core tests
+./stage-service/build-transport.ps1 -Test # native receiver fault/queue tests
 ./stage-service/start.ps1 -Simulate -Motion -Port 49306
 ```
 
@@ -179,6 +198,11 @@ Then in a separate MATLAB session with WayPoint on the path:
 ```matlab
 addpath(genpath(pwd));
 testStageClient(49306);
+testStageFreshness(49306); % delayed callbacks and genuine stale/disconnected data
+testStageWrites(49306);   % simulated motion and nested MATLAB callbacks
+testIndependentStageReceiver(49306); % 5 s stalled MATLAB, long move/heartbeat
+testMosaicTelemetryRecovery(49306); % delayed finite slices, no recovery wait
+testMosaicTelemetryGuards; % immediate stale failure, session/position, cancellation
 ```
 
 The simulator deliberately fragments serial replies and supports fault injection

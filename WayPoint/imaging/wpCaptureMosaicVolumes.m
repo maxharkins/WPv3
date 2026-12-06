@@ -102,7 +102,7 @@ function [captures,trace]=wpCaptureMosaicVolumes(app,plan,mosaic,tiles,phase,raw
                 error('WPImaging:Zoom','Zoom changed during native volume acquisition.');
             end
             wpMosaicHardwareTrace('process_slice_xy_check_begin',sliceTrace);
-            readMosaicStagePosition(client,tileXY(v,:),sliceTrace);
+            readMosaicStagePosition(client,tileXY(v,:),sliceTrace,cancelled,md.stage_session,false);
             wpMosaicHardwareTrace('process_slice_store_position_begin',sliceTrace);
             positions{v,zi}=md;
             wpMosaicHardwareTrace('process_slice_build_update_begin',sliceTrace);
@@ -260,18 +260,27 @@ function [captures,trace]=wpCaptureMosaicVolumes(app,plan,mosaic,tiles,phase,raw
     end
 end
 
-function [xy,session,sequence]=readMosaicStagePosition(client,target,context,cancelled)
+function [xy,session,sequence]=readMosaicStagePosition(client,target,context,cancelled,expectedSession,recoverStale)
 % Keep handle and struct access out of the retained acquisition workspace.
-% Only the pre-trigger check can recover a stale snapshot after native setup.
+% Only pre-trigger checks may refresh telemetry. Post-slice checks fail immediately.
+    if nargin<4,cancelled=@()false;end
+    if nargin<6,recoverStale=true;end
+    if cancelled(),error('WPStage:Cancelled','Mosaic cancelled while checking tile telemetry.');end
     context.target=target;
+    client.serviceTick('receive');
     wpMosaicHardwareTrace('mosaic_xy_freshness_call_begin',context);
     [fresh,state]=client.isFresh(500,@wpMosaicHardwareTrace);
+    if nargin<5,expectedSession=state.session;end
     wpMosaicHardwareTrace('mosaic_xy_freshness_call_return',struct('fresh',fresh));
     if ~fresh
-        if nargin<4,error('WPImaging:XYPosition','Stage telemetry is stale at the mosaic tile.');end
+        if ~recoverStale,error('WPImaging:XYPosition','Stage telemetry is stale at the mosaic tile.');end
         wpMosaicHardwareTrace('mosaic_xy_refresh_begin',context);
         state=client.waitForFresh(2,cancelled);
         wpMosaicHardwareTrace('mosaic_xy_refresh_return',context);
+    end
+    if cancelled(),error('WPStage:Cancelled','Mosaic cancelled while refreshing tile telemetry.');end
+    if ~strcmp(state.session,expectedSession)
+        error('WPStage:SessionChanged','Stage controller session changed at the mosaic tile. Acquisition cannot continue.');
     end
     wpMosaicHardwareTrace('mosaic_xy_moving_read_begin');
     moving=state.moving;

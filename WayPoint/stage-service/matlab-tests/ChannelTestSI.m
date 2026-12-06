@@ -11,6 +11,8 @@ classdef ChannelTestSI < handle
         Fail=false
         hUserFunctions
         GrabCalls=0
+        SliceDoneDelay_s=0
+        SliceDoneFcn=[]
     end
     methods
         function obj=ChannelTestSI()
@@ -49,6 +51,8 @@ classdef ChannelTestSI < handle
                     end
                     stack.volumesDone=v-1;stack.slicesDone=zi;
                     if zi==stack.numSlices,stack.volumesDone=v;stack.slicesDone=0;end
+                    if obj.SliceDoneDelay_s>0,pause(obj.SliceDoneDelay_s);end
+                    if ~isempty(obj.SliceDoneFcn),obj.SliceDoneFcn();end
                     notify(obj.hUserFunctions,'sliceDone');
                     if strcmp(obj.acqState,'idle'),error('Test:Abort','Native volume mock aborted');end
                     if v<stack.numVolumes||zi<stack.numSlices

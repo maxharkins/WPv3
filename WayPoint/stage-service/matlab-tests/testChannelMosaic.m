@@ -65,7 +65,8 @@ function testChannelMosaic(port)
     editor=wpOpenDesignWorkspace(app);editorGuard=onCleanup(@()delete(editor));
     marker=findobj(editor,'Tag','DesignStageMarker');assert(all(isfinite([marker.XData marker.YData])));
     setRegion=getappdata(editor,'SetMosaicRegion');setRegion([p-[500 500] p+[1200 900]]);
-    fit=findobj(editor,'Text','Fit');fit.ButtonPushedFcn(fit,[]);
+    fit=findobj(editor,'Text','Fit');
+    if isa(fit,'matlab.ui.container.Menu'),fit.MenuSelectedFcn(fit,[]);else,fit.ButtonPushedFcn(fit,[]);end
     exportapp(editor,fullfile(pwd,'build','design-mosaic-stage-preview.png'));
     settings=getappdata(app.UIFigure,'WPDesignMosaicSettings');assert(isequal(settings.Region,[p-[500 500] p+[1200 900]]));
     clear editorGuard;
@@ -81,7 +82,7 @@ function testChannelMosaic(port)
     completed=client.CompletionCount;
     receive=timerfindall('Name','WP stage receive');maintenance=timerfindall('Name','WP stage connection');
     stop(receive);stop(maintenance);pause(1.2);
-    assert(~client.isFresh(),'Test did not create a stale cache');
+    assert(client.isFresh(),'Native receiver stopped when MATLAB timers stopped');
     client.waitForFresh(5,@()false);assert(client.isFresh()&&client.CompletionCount==completed,'Telemetry recovery replayed motion');
     start(receive);start(maintenance);
     phases={};failAt='';workflow=struct('ImageBefore',true,'ImageAfter',true);
