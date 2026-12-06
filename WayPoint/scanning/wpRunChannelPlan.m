@@ -52,8 +52,13 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
     preposition=~synced&&(contour||fromDesign);
     lead=.002;tail=.002;
     if preposition,lead=0;tail=0;end
+    samplePeriod=1e-5;
+    if isfield(plan.Config,'Dwell_s'),samplePeriod=plan.Config.Dwell_s;end
     beamOptions={'BeamHandle',beam,'PowerFrac',plan.Config.Power_pct/100, ...
         'AllowUnsyncedBeam',plan.Config.AllowUnsyncedBeam,'PrepositionSoftwareBeam',preposition};
+    if isfield(plan.Config,'ScanSpeed_mm_s')
+        beamOptions=[beamOptions {'ScanSpeed_mm_s',plan.Config.ScanSpeed_mm_s}];
+    end
     preparationOptions={'BeamWaistDiameter_um',plan.Config.BeamWaist_um,'OverlapFraction',plan.Config.BeamOverlap, ...
         'LeadIn_s',lead,'TailOut_s',tail,'OptimizeAO',~preposition};
     if isfield(plan.Config,'XYResolution_um')
@@ -184,7 +189,7 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
                     if any(~isfinite(seg) | abs(seg)>ablationFOV/2-5+1e-6,'all')
                         error('WPChannel:FOV','An exposure path exceeds the usable zoom-%g ablation field.',ablationZoom);
                     end
-                    [waveforms{i},model]=playPreexistingPathSIStyle(hx,hy,seg(:,1),seg(:,2),plan.Config.Dwell_s, ...
+                    [waveforms{i},model]=playPreexistingPathSIStyle(hx,hy,seg(:,1),seg(:,2),samplePeriod, ...
                         beamOptions{:},preparationOptions{:},'Model',model,'PrepareOnly',true);
                 end
                 layers{t}{zi}=struct('waveforms',{waveforms},'counts',counts);
@@ -194,7 +199,7 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
     function expose(waveform)
         playbackTime=datetime('now');
         started=tic;
-        stats=playPreexistingPathSIStyle(hx,hy,[],[],plan.Config.Dwell_s,beamOptions{:}, ...
+        stats=playPreexistingPathSIStyle(hx,hy,[],[],samplePeriod,beamOptions{:}, ...
             'PreparedWaveform',waveform,'RunTask',runTask, ...
             'BeforeExposure',@()recordBeforeExposure(started));
         elapsed=toc(started);

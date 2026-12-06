@@ -161,16 +161,9 @@ classdef WPDesignScene < handle
             self.Tiles{end+1}=tile;self.touch();
         end
         function recipe = scanSettings(self,index,defaults)
-            recipe = defaults;
-            if index == 0 || ~isfield(self.Objects{index},'ScanSettings')
-                return;
-            end
-            settings = self.Objects{index}.ScanSettings;
-            for name = string(fieldnames(defaults)).'
-                if isfield(settings,name)
-                    recipe.(name) = settings.(name);
-                end
-            end
+            settings=struct;
+            if index>0 && isfield(self.Objects{index},'ScanSettings'),settings=self.Objects{index}.ScanSettings;end
+            recipe=wpDesignScanRecipe(settings,defaults);
         end
 
         function group = scanGroup(self,index)
@@ -181,6 +174,7 @@ classdef WPDesignScene < handle
         end
 
         function setScanSettings(self,index,recipe)
+            recipe=wpDesignScanRecipe(recipe);
             group = self.scanGroup(index);
             members = index;
             if ~isempty(group)
@@ -193,6 +187,7 @@ classdef WPDesignScene < handle
         end
 
         function groupScanSettings(self,indices,recipe)
+            recipe=wpDesignScanRecipe(recipe);
             group = tempname;
             for k = indices(:).'
                 self.Objects{k}.ScanGroup = group;

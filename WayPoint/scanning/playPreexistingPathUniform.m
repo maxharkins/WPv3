@@ -12,6 +12,7 @@ function [stats, model] = playPreexistingPathUniform(hX, hY, x_um, y_um, PDT_s, 
 %   PDT_s   : sample interval (pixel dwell time), seconds
 %
 % Name/Value:
+%   'ScanSpeed_mm_s'      ([]) override sample period using path length / samples / speed
 %   'BeamWaistDiameter_um' ([]) beam waist diameter [um]
 %   'Dot_um'               (0.80) legacy alias for beam waist diameter
 %   'RasterSpacing_um'     ([]) explicit spacing override [um]
@@ -34,6 +35,7 @@ p = inputParser;
 p.addParameter('BeamWaistDiameter_um', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x > 0));
 p.addParameter('Dot_um', 0.80, @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('RasterSpacing_um', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x > 0));
+p.addParameter('ScanSpeed_mm_s', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0));
 p.addParameter('Model', [], @(x) true);
 p.addParameter('LeadIn_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
 p.addParameter('TailOut_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
@@ -69,6 +71,25 @@ else
 end
 
 model = p.Results.Model;
+
+% Build unique polyline
+x = x_um(:);
+y = y_um(:);
+step = hypot(diff(x), diff(y));
+keep = [true; step > 0];
+x = x(keep);
+y = y(keep);
+assert(numel(x) >= 2, 'Path must contain at least two unique points.');
+
+% Arc-length parameterization
+s = [0; cumsum(hypot(diff(x), diff(y)))];
+L = s(end);
+assert(L > 0, 'Zero-length path.');
+
+% Exposure samples: midpoint sampling avoids endpoint over-dose
+nExpose = max(1, ceil(L / spacing_um_target));
+spacing_um_eff = L / nExpose;
+if ~isempty(p.Results.ScanSpeed_mm_s),PDT_s=wpScanSamplePeriod(L,nExpose,p.Results.ScanSpeed_mm_s);end
 Fs = 1 / PDT_s;
 
 lead_s = p.Results.LeadIn_s;
@@ -95,23 +116,6 @@ maxPowerFrac = p.Results.MaxPowerFrac;
 allowUnsyncedBeam = logical(p.Results.AllowUnsyncedBeam);
 doPark = logical(p.Results.ParkWhenDone);
 
-% Build unique polyline
-x = x_um(:);
-y = y_um(:);
-step = hypot(diff(x), diff(y));
-keep = [true; step > 0];
-x = x(keep);
-y = y(keep);
-assert(numel(x) >= 2, 'Path must contain at least two unique points.');
-
-% Arc-length parameterization
-s = [0; cumsum(hypot(diff(x), diff(y)))];
-L = s(end);
-assert(L > 0, 'Zero-length path.');
-
-% Exposure samples: midpoint sampling avoids endpoint over-dose
-nExpose = max(1, ceil(L / spacing_um_target));
-spacing_um_eff = L / nExpose;
 sExpose = ((0:nExpose-1)' + 0.5) * spacing_um_eff;
 xExpose = interp1(s, x, sExpose, 'linear');
 yExpose = interp1(s, y, sExpose, 'linear');
@@ -273,6 +277,9 @@ if doPark
 end
 
 stats = struct( ...
+    'ScanSpeed_mm_s', spacing_um_eff/PDT_s/1000, ...
+    'EquivalentPDT500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
+    'traversalDuration_s', nExpose*PDT_s, ...
     'Fs_Hz', Fs, ...
     'N_total', N, ...
     'N_exposed', nnz(exposeMask), ...

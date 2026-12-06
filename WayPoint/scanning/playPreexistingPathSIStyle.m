@@ -11,6 +11,7 @@ function [stats, model] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, 
 %   PDT_s   : desired output sample period [s]
 %
 % Name/Value:
+%   'ScanSpeed_mm_s'      ([]) override sample period using path length / samples / speed
 %   'BeamWaistDiameter_um' ([]) beam waist diameter [um]
 %   'Dot_um'               (0.80) legacy alias for beam waist diameter
 %   'OverlapFraction'      (0.50) desired fractional overlap [0..1) for spacing from beam waist
@@ -40,6 +41,7 @@ p.addParameter('BeamWaistDiameter_um', [], @(x) isempty(x) || (isnumeric(x) && i
 p.addParameter('Dot_um', 0.80, @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('OverlapFraction', 0.50, @(x) isnumeric(x) && isscalar(x) && isfinite(x) && x >= 0 && x < 1);
 p.addParameter('RasterSpacing_um', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x > 0));
+p.addParameter('ScanSpeed_mm_s', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0));
 p.addParameter('Model', [], @(x) true);
 p.addParameter('LeadIn_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
 p.addParameter('TailOut_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
@@ -274,24 +276,6 @@ else
 end
 
 model = opts.Model;
-Fs = 1 / PDT_s;
-
-lead_s = opts.LeadIn_s;
-tail_s = opts.TailOut_s;
-if ~isempty(opts.StartHold_s), lead_s = opts.StartHold_s; end
-if ~isempty(opts.EndHold_s), tail_s = opts.EndHold_s; end
-nLead = round(lead_s * Fs);
-nTail = round(tail_s * Fs);
-
-bh = opts.BeamHandle;
-pf = opts.PowerFrac;
-useBeam = ~isempty(bh) && ~isempty(pf);
-doTurnBlank = logical(opts.BlankSharpTurns);
-turnAngleDeg = opts.TurnAngle_deg;
-turnPadSamples = round(opts.TurnBlank_s * Fs);
-allowUnsyncedBeam = logical(opts.AllowUnsyncedBeam);
-doOptimizeAO = logical(opts.OptimizeAO);
-
 
 % --- Uniform arc-length sample positions at pixel centers (SI-like sampling) ---
 x = x_um(:);
@@ -311,6 +295,26 @@ assert(L > 0, 'Zero-length path.');
 % than one raster spacing, so never build a one-sample stimulus.
 nExpose = max(2, ceil(L / spacing_um_target));
 spacing_um_eff = L / nExpose;
+if ~isempty(opts.ScanSpeed_mm_s),PDT_s=wpScanSamplePeriod(L,nExpose,opts.ScanSpeed_mm_s);end
+Fs = 1 / PDT_s;
+
+lead_s = opts.LeadIn_s;
+tail_s = opts.TailOut_s;
+if ~isempty(opts.StartHold_s), lead_s = opts.StartHold_s; end
+if ~isempty(opts.EndHold_s), tail_s = opts.EndHold_s; end
+nLead = round(lead_s * Fs);
+nTail = round(tail_s * Fs);
+
+bh = opts.BeamHandle;
+pf = opts.PowerFrac;
+useBeam = ~isempty(bh) && ~isempty(pf);
+doTurnBlank = logical(opts.BlankSharpTurns);
+turnAngleDeg = opts.TurnAngle_deg;
+turnPadSamples = round(opts.TurnBlank_s * Fs);
+allowUnsyncedBeam = logical(opts.AllowUnsyncedBeam);
+doOptimizeAO = logical(opts.OptimizeAO);
+
+
 sExpose = ((0:nExpose-1)' + 0.5) * spacing_um_eff;
 xyExpose_um = interp1(s, [x y], sExpose, 'linear');
 xExpose_um = xyExpose_um(:,1);
@@ -448,6 +452,9 @@ end
 Vao = double(Vao);
 
 stats = struct( ...
+    'ScanSpeed_mm_s', spacing_um_eff/PDT_s/1000, ...
+    'EquivalentPDT500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
+    'traversalDuration_s', nExpose*PDT_s, ...
     'Fs_Hz', Fs, ...
     'N_total', N, ...
     'duration_s', N / Fs, ...

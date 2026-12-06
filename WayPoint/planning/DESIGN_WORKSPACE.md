@@ -100,7 +100,7 @@ a vector editor first. SVG physical size and extrusion are entered in microns.
 
 ## Planning and execution
 
-Select an object to edit its PDT, power, XY resolution, Z interval, and
+Select an object to edit its scan speed, power, XY resolution, Z interval, and
 tile overlap. Select multiple objects and use **Group scan settings** in the
 right-click menu to copy the first selected object's settings to the group.
 Further recipe edits apply to the whole group. **Ungroup scan settings**
@@ -171,3 +171,11 @@ without hardware. `testDesignContours` covers outline-only geometry, holes,
 single-plane plans, tiling, blanking, failures, cancellation and the complete
 Review/Start flow with a fake adapter. `testChannelPlanner` covers the existing
 filled-channel executor.
+
+### Scan speed and timing
+
+Design recipes store finite positive ScanSpeed_mm_s (default 80 mm/s). XY resolution (default 0.8 µm) controls sampling and fill spacing independently. Equivalent PDT at 500 nm is read-only: 0.5 / speed in milliseconds (80 → 0.00625 ms; 1 → 0.5 ms; 10 → 0.05 ms). Hatch spacing can change path length and duration, but never this PDT.
+
+Legacy recipes convert each object's XYResolution_um / PDT_ms before inheriting defaults; explicit speed takes precedence. Design Advanced Settings exposes zoom and Z order. The saved internal beam diameter (or 0.8 µm default) still defines circle footprints.
+
+Speed-based playback uses uniform arc-length samples with period L_um / (N × 1000 × speed). Traversal takes distance_um / (1000 × speed); setup, holds and stage motion are separate overhead. Standalone dwell controls retain their behavior. Uniform speed describes commanded traversal; physical tracking remains subject to scanner dynamics.

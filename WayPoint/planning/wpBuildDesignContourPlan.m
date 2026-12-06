@@ -1,13 +1,16 @@
 function plan=wpBuildDesignContourPlan(scene,index,cfg)
 % Plan contours and raster fills with independent tiled scans.
     scene.ensureCircleStyles();
-    positive={'ZStep_um','BeamWaist_um','FOV_um','Dwell_s','Zoom'};
+    positive={'ZStep_um','BeamWaist_um','FOV_um','Zoom'};
     for k=1:numel(positive),validateattributes(cfg.(positive{k}),{'numeric'},{'scalar','real','finite','positive'});end
+    if isfield(cfg,'ScanSpeed_mm_s'),timingField='ScanSpeed_mm_s';else,timingField='Dwell_s';end
+    validateattributes(cfg.(timingField),{'numeric'},{'scalar','real','finite','positive'});
     validateattributes(cfg.Power_pct,{'numeric'},{'scalar','finite','>=',0,'<=',100});
     validateattributes(cfg.BeamOverlap,{'numeric'},{'scalar','finite','>=',0,'<=',.9});
     cfg.AllowUnsyncedBeam=logical(cfg.AllowUnsyncedBeam);
     spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
     if isfield(cfg,'XYResolution_um'),spacing=cfg.XYResolution_um;end
+    validateattributes(spacing,{'numeric'},{'scalar','real','finite','positive'});
     span=min(cfg.FOV_um,1000)-10;
     if span<=0,error('WPDesign:FOV','Calibrated FOV must exceed 10 um.');end
     if ~isfield(cfg,'TileOverlap_um'),cfg.TileOverlap_um=0;end

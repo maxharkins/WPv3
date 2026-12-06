@@ -4,11 +4,13 @@ function plan = wpBuildChannelPlan(a,b,cfg)
     validateattributes(a,{'numeric'},{'real','finite','numel',3});
     validateattributes(b,{'numeric'},{'real','finite','numel',3});
     a=a(:).'; b=b(:).';
-    fields={'Diameter_um','BeamWaist_um','ZStep_um','FOV_um','Dwell_s'};
+    fields={'Diameter_um','BeamWaist_um','ZStep_um','FOV_um'};
     for i=1:numel(fields), validateattributes(cfg.(fields{i}),{'numeric'},{'scalar','real','finite','positive'}); end
     splitOverlap=isfield(cfg,'TileOverlap_um');
     if ~splitOverlap,validateattributes(cfg.TileOverlap,{'numeric'},{'scalar','>=',0,'<=',0.5});end
     validateattributes(cfg.BeamOverlap,{'numeric'},{'scalar','>=',0,'<=',0.9});
+    if isfield(cfg,'ScanSpeed_mm_s'),timingField='ScanSpeed_mm_s';else,timingField='Dwell_s';end
+    validateattributes(cfg.(timingField),{'numeric'},{'scalar','real','finite','positive'});
     validateattributes(cfg.Power_pct,{'numeric'},{'scalar','real','finite','>=',0,'<=',100});
     delta=b(1:2)-a(1:2); L=norm(delta);
     if L<1, error('WPChannel:Length','Select two different XY positions at least 1 um apart.'); end
@@ -17,7 +19,10 @@ function plan = wpBuildChannelPlan(a,b,cfg)
     if span<=0, error('WPChannel:FOV','Diameter must be at least 10 um smaller than the calibrated FOV.'); end
     step=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
     if isfield(cfg,'XYResolution_um'),step=cfg.XYResolution_um;end
-    if cfg.Diameter_um/step*cfg.Dwell_s>0.5
+    validateattributes(step,{'numeric'},{'scalar','real','finite','positive'});
+    if isfield(cfg,'ScanSpeed_mm_s'),lineTime=cfg.Diameter_um/(1000*cfg.ScanSpeed_mm_s);
+    else,lineTime=cfg.Diameter_um/step*cfg.Dwell_s;end
+    if lineTime>0.5
         error('WPChannel:Duration','A raster line would exceed 0.5 seconds. Reduce dwell or diameter.');
     end
     cap=r*abs(k)/sqrt(1+k*k); low=-cap; high=L+cap;

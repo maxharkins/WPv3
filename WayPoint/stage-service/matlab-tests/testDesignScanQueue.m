@@ -9,6 +9,12 @@ function testDesignScanQueue()
     assert(isgraphics(win) && strcmp(win.Visible,'on') && strcmp(app.UIFigure.Visible,'off'));
     assert(isequal(wpOpenDesignWorkspace(app),win));
     assert(isequal(design.hWindow,win));
+    pdtLabel=findobj(win,'Text','Equivalent PDT at 500 nm (ms)');
+    pdt=findobj(pdtLabel.Parent,'Type','uinumericeditfield');
+    readonly=arrayfun(@(h)strcmp(h.Editable,'off'),pdt);
+    assert(any(readonly));
+    assert(isempty(findobj(win,'Text','Beam waist (µm)')));
+    assert(isempty(findobj(win,'Text','Beam overlap (%)')));
     scene = design.hScene;
     scene.addCircle([0 0],15,[0 4]);
     scene.addCircle([0 0],15,[0 0]);
@@ -52,7 +58,7 @@ function testDesignScanQueue()
     group = findobj(win,'Text','Group scan settings');
     group.MenuSelectedFcn(group,[]);
     config.Power_pct = 10;
-    config.PDT_ms = .03;
+    config.ScanSpeed_mm_s = 10;
     scene.setScanSettings(2,config);
     assert(~design.PlanIsCurrent);
     saved = scene.snapshot();
@@ -64,11 +70,11 @@ function testDesignScanQueue()
     config.Power_pct = 30;
     copy.setScanSettings(2,config);
     recipe = copy.scanSettings(1,config);
-    assert(recipe.Power_pct==10 && recipe.PDT_ms==.03);
+    assert(recipe.Power_pct==10 && recipe.ScanSpeed_mm_s==10);
     refresh();
     assert(strcmp(findobj(win,'Tag','DesignAblationStart').Enable,'off'));
     click(win,'DesignSlice');
-    assert(design.PlanIsCurrent && design.hScanPlan.Objects{1}.Config.Dwell_s==.03/1000);
+    assert(design.PlanIsCurrent && design.hScanPlan.Objects{1}.Config.ScanSpeed_mm_s==10);
 
     click(win,'DesignAblationStart');
     cancel = findobj(win,'Text','Cancel','Type','uibutton');

@@ -30,22 +30,27 @@ selection = titleRow(settings,2,'Default scan settings');
 selection.FontSize = 13;
 selection.FontColor = [.78 .82 .83];
 titleRow(settings,3,'Laser exposure');
-pdt = field(settings,4,'PDT (ms)',0.01,[0.0001 Inf]);
-power = field(settings,5,'Power (%)',20 * ~connected,[0 100]);
+speed = field(settings,4,'Scan speed (mm/s)',80,[realmin Inf]);
+settings.RowHeight=[settings.RowHeight {25}];
+pdt=field(settings,5,'Equivalent PDT at 500 nm (ms)',.00625,[0 Inf]);
+pdt.Editable='off';pdt.ValueChangedFcn=[];
+pdtLabel=findobj(settings,'Text','Equivalent PDT at 500 nm (ms)');
+pdtLabel.FontSize=10;pdtLabel.WordWrap='on';settings.RowHeight{5}=34;
+power = field(settings,6,'Power (%)',20 * ~connected,[0 100]);
 powerReading=uilabel(settings,'FontColor',fg,'HorizontalAlignment','right');
-powerReading.Layout.Row=6;powerReading.Layout.Column=2;
+powerReading.Layout.Row=7;powerReading.Layout.Column=2;
 objectiveLabel=uilabel(settings,'Text','Objective power (mW)','FontColor',fg);
-objectiveLabel.Layout.Row=6;objectiveLabel.Layout.Column=1;
-titleRow(settings,7,'Resolution and depth');
-xy = field(settings,8,'XY resolution (µm)',advanced.BeamWaist*(1-advanced.BeamOverlap/100),[0.001 Inf]);
-zStep = field(settings,9,'Z interval (µm)',2,[0.001 Inf]);
-[zA,zALabel] = field(settings,10,'Z bound A (µm)',0,[-Inf Inf]);
-[zB,zBLabel] = field(settings,11,'Z bound B (µm)',0,[-Inf Inf]);
-[diameter,diameterLabel] = field(settings,12,'Diameter (µm)',30,[0.01 Inf]);
-overlap = field(settings,13,'Tile overlap (µm)',10,[0 Inf]);
+objectiveLabel.Layout.Row=7;objectiveLabel.Layout.Column=1;
+titleRow(settings,8,'Resolution and depth');
+xy = field(settings,9,'XY resolution (µm)',.8,[.001 Inf]);
+zStep = field(settings,10,'Z interval (µm)',2,[0.001 Inf]);
+[zA,zALabel] = field(settings,11,'Z bound A (µm)',0,[-Inf Inf]);
+[zB,zBLabel] = field(settings,12,'Z bound B (µm)',0,[-Inf Inf]);
+[diameter,diameterLabel] = field(settings,13,'Diameter (µm)',30,[0.01 Inf]);
+overlap = field(settings,14,'Tile overlap (µm)',10,[0 Inf]);
 zA.Tag='DesignObjectZA';zB.Tag='DesignObjectZB';diameter.Tag='DesignChannelDiameter';
 zStepLabel = findobj(settings,'Type','uilabel','Text','Z interval (µm)');
-inputs = [pdt,power,xy,zStep,zA,zB,diameter,overlap];
+inputs = [speed,power,xy,zStep,zA,zB,diameter,overlap];
 if isempty(design.DefaultScanSettings)
     design.DefaultScanSettings = readRecipe();
 end
@@ -125,9 +130,10 @@ updateDetails();
             selection.Tooltip = '';
         end
         recipe = scene.scanSettings(index,design.DefaultScanSettings);
-        pdt.Value = recipe.PDT_ms;
+        speed.Value=recipe.ScanSpeed_mm_s;
+        pdt.Value=.5/speed.Value;
         power.Value = recipe.Power_pct;
-        xy.Value = recipe.XYResolution_um;
+        xy.Value=recipe.XYResolution_um;
         zStep.Value = recipe.ZStep_um;
         overlap.Value = recipe.TileOverlap_um;
         refreshPower();
@@ -147,12 +153,14 @@ updateDetails();
     end
 
     function recipe = readRecipe()
-        recipe = struct('PDT_ms',pdt.Value,'Power_pct',power.Value, ...
+        recipe = struct('ScanSpeed_mm_s',speed.Value,'Power_pct',power.Value, ...
             'XYResolution_um',xy.Value,'ZStep_um',zStep.Value,'TileOverlap_um',overlap.Value);
+        recipe=wpDesignScanRecipe(recipe);
     end
 
     function edit(src,~)
         if running, return; end
+        pdt.Value=.5/speed.Value;
         if selected > 0
             checkpoint();
             if any(src==[zA,zB,diameter])
@@ -405,31 +413,23 @@ updateDetails();
         pos=win.Position;
         popup=uifigure('Name','Advanced Settings','WindowStyle','modal','Color',bg, ...
             'Position',[pos(1:2)+(pos(3:4)-[420 270])/2 420 270]);
-        grid=uigridlayout(popup,[6 2]);grid.BackgroundColor=bg;grid.ColumnWidth={'1x',170};
-        grid.RowHeight={24,30,30,30,30,32};
+        grid=uigridlayout(popup,[5 2]);grid.BackgroundColor=bg;grid.ColumnWidth={'1x',170};
+        grid.RowHeight={24,30,30,30,32};
         titleRow(grid,1,'Ablation');
         zoomField=field(grid,2,'Zoom',advanced.Zoom,[1 16]);zoomField.ValueChangedFcn=[];
         label=uilabel(grid,'Text','Start Z stack','FontColor',fg);label.Layout.Row=3;label.Layout.Column=1;
         direction=uidropdown(grid,'Items',{'Deep to shallow','Shallow to deep'},'ItemsData',[1 0],'Value',double(advanced.DeepFirst));
         direction.Layout.Row=3;direction.Layout.Column=2;
-        waist=field(grid,4,'Beam waist (µm)',advanced.BeamWaist,[0.001 Inf]);waist.ValueChangedFcn=[];
-        beamOverlap=field(grid,5,'Beam overlap (%)',advanced.BeamOverlap,[0 90]);beamOverlap.ValueChangedFcn=[];
         uibutton(grid,'Text','Reset defaults','ButtonPushedFcn',@(~,~)resetAdvanced());
         actions=uigridlayout(grid,[1 2]);actions.Padding=[0 0 0 0];actions.BackgroundColor=bg;
         uibutton(actions,'Text','Cancel','ButtonPushedFcn',@(~,~)delete(popup));
         uibutton(actions,'Text','Save','ButtonPushedFcn',@(~,~)saveAdvanced());
         function resetAdvanced()
             zoomField.Value=defaults.Zoom;direction.Value=defaults.DeepFirst;
-            waist.Value=defaults.BeamWaist;beamOverlap.Value=defaults.BeamOverlap;
         end
         function saveAdvanced()
-            oldSpacing=advanced.BeamWaist*(1-advanced.BeamOverlap/100);
-            next=struct('Zoom',zoomField.Value,'DeepFirst',logical(direction.Value), ...
-                'BeamWaist',waist.Value,'BeamOverlap',beamOverlap.Value);
+            next=advanced;next.Zoom=zoomField.Value;next.DeepFirst=logical(direction.Value);
             setpref('WayPointDesign','Ablation',next);advanced=next;
-            if abs(design.DefaultScanSettings.XYResolution_um-oldSpacing)<1e-8
-                design.DefaultScanSettings.XYResolution_um=advanced.BeamWaist*(1-advanced.BeamOverlap/100);
-            end
             scene.touch();
             delete(popup);
             selectObject(selected);
