@@ -33,10 +33,12 @@ function testDesignContours()
     assert(numel(paths)>1&&isequal(tile.StrokePaths{1},tile.StrokePaths{3}));
     assert(size(tile.Segments{1},1)==30);
     exposed=0;
+    % Validate in the same local frame, admitting only boundary roundoff.
+    filledRegion=polybuffer(translate(polygonScene.Objects{1}.Polygon,-tile.XY),2e-7);
     for i=1:numel(paths)
         path=paths{i};
         exposed=exposed+sum(vecnorm(diff(path),2,2));
-        [~,outside]=intersect(polygonScene.Objects{1}.Polygon,path+tile.XY);
+        [~,outside]=intersect(filledRegion,path);
         assert(~any(vecnorm(diff(outside),2,2)>1e-8),'Raster crosses the polygon hole');
     end
     assert(abs(filledPolygon.ExposedLength_um-3*exposed)<1e-7);

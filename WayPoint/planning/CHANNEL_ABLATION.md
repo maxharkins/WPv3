@@ -95,8 +95,8 @@ Motor/readback failures still stop the run.
 The stage's optional software bounds and 800 um Z delta guard are checked before movement.
 The initial benchmark's +/-10 mm travel box is disabled in normal operation.
 
-Synchronized beam AO is the default. If beam and XY use different AO devices,
-the user can explicitly select **Use legacy software beam timing**, matching
+Legacy software beam timing is enabled by default. If beam and XY use different AO devices,
+**Use legacy software beam timing** permits software-timed fallback, matching
 the fallback available in the existing playback function. This uses software
 beam timing rather than hardware-synchronized blanking. The selected setting is
 saved in the plan. Incompatible timing is rejected before stage movement.

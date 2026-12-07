@@ -174,8 +174,14 @@ filled-channel executor.
 
 ### Scan speed and timing
 
-Design recipes store finite positive ScanSpeed_mm_s (default 80 mm/s). XY resolution (default 0.8 µm) controls sampling and fill spacing independently. Equivalent PDT at 500 nm is read-only: 0.5 / speed in milliseconds (80 → 0.00625 ms; 1 → 0.5 ms; 10 → 0.05 ms). Hatch spacing can change path length and duration, but never this PDT.
+Design recipes store finite positive ScanSpeed_mm_s (default 80 mm/s). XY resolution (default 0.8 µm) controls sampling and fill spacing independently. DTI (dwell time index) at 500 nm is read-only: 0.5 / speed in milliseconds (80 → 0.00625 ms; 1 → 0.5 ms; 10 → 0.05 ms). Hatch spacing can change path length and duration, but never this DTI.
 
 Legacy recipes convert each object's XYResolution_um / PDT_ms before inheriting defaults; explicit speed takes precedence. Design Advanced Settings exposes zoom and Z order. The saved internal beam diameter (or 0.8 µm default) still defines circle footprints.
 
 Speed-based playback uses uniform arc-length samples with period L_um / (N × 1000 × speed). Traversal takes distance_um / (1000 × speed); setup, holds and stage motion are separate overhead. Standalone dwell controls retain their behavior. Uniform speed describes commanded traversal; physical tracking remains subject to scanner dynamics.
+
+### Saved scan parameters
+
+Pressing Start with hardware connected saves the entire Design queue, scene geometry, object recipes, defaults, advanced settings, app settings, and derived DTI values to the daily experiment folder's metadata directory. Each object also saves its full plan, stage state and bounds, starting Z, beam/playback settings, hardware channel information, and app settings before movement or exposure. After preparation, a second snapshot adds the actual AO waveforms, sample clocks, timing statistics, and calibration model before execution begins.
+
+Each snapshot has a full-fidelity MAT file and readable JSON companion. The event log in log/ links these files and records playback statistics, progress, failures, and completion. A result MAT file alongside the parameter snapshot stores measured movement and timing records. Snapshot writes are required: a write failure prevents that scan from proceeding. Offline previews/simulations do not create hardware run records. Legacy PDT_ms fields remain readable for importing older scenes; the Design label and playback statistics use DTI500nm_ms.

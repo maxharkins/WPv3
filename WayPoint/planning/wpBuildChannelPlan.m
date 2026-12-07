@@ -1,4 +1,5 @@
 function plan = wpBuildChannelPlan(a,b,cfg)
+    if ~isfield(cfg,'AllowUnsyncedBeam'),cfg.AllowUnsyncedBeam=true;end
 % Circular cylinder joining 3-D endpoints, clipped by perpendicular end caps.
 % XY is in controller coordinates; Z is absolute ScanImage sample Z (um).
     validateattributes(a,{'numeric'},{'real','finite','numel',3});

@@ -26,7 +26,7 @@ function [stats, model] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, 
 %   'BlankSharpTurns'      (true) beam-blank around sharp turns
 %   'TurnAngle_deg'        (45) threshold for sharp turn blanking
 %   'TurnBlank_s'          (0) blank-pad around each sharp turn [s]
-%   'AllowUnsyncedBeam'    (false) allow software-timed beam fallback
+%   'AllowUnsyncedBeam'    (true) allow software-timed beam fallback
 %   'PrepositionSoftwareBeam' (false) hold the first AO sample with beam off before exposure
 %   'PrepareOnly'          (false) return AO samples and timing without creating a DAQ task
 %   'PreparedWaveform'     ([]) use AO samples returned by PrepareOnly
@@ -52,7 +52,7 @@ p.addParameter('PowerFrac', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) 
 p.addParameter('BlankSharpTurns', true, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('TurnAngle_deg', 45, @(x) isnumeric(x) && isscalar(x) && x > 0 && x < 180);
 p.addParameter('TurnBlank_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
-p.addParameter('AllowUnsyncedBeam', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('AllowUnsyncedBeam', true, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('PrepositionSoftwareBeam', false, @(x) isscalar(x) && (islogical(x) || ismember(x, [0 1])));
 p.addParameter('BeforeExposure', @()[], @(x) isa(x,'function_handle'));
 p.addParameter('OptimizeAO', false, @(x) islogical(x) || ismember(x, [0 1]));
@@ -453,7 +453,7 @@ Vao = double(Vao);
 
 stats = struct( ...
     'ScanSpeed_mm_s', spacing_um_eff/PDT_s/1000, ...
-    'EquivalentPDT500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
+    'DTI500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
     'traversalDuration_s', nExpose*PDT_s, ...
     'Fs_Hz', Fs, ...
     'N_total', N, ...

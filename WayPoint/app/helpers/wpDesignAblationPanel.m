@@ -32,10 +32,11 @@ selection.FontColor = [.78 .82 .83];
 titleRow(settings,3,'Laser exposure');
 speed = field(settings,4,'Scan speed (mm/s)',80,[realmin Inf]);
 settings.RowHeight=[settings.RowHeight {25}];
-pdt=field(settings,5,'Equivalent PDT at 500 nm (ms)',.00625,[0 Inf]);
-pdt.Editable='off';pdt.ValueChangedFcn=[];
-pdtLabel=findobj(settings,'Text','Equivalent PDT at 500 nm (ms)');
-pdtLabel.FontSize=10;pdtLabel.WordWrap='on';settings.RowHeight{5}=34;
+dti=field(settings,5,'DTI at 500 nm (ms)',.00625,[0 Inf]);
+dti.Editable='off';dti.ValueChangedFcn=[];
+dti.Tooltip='Dwell time index at 500 nm: 0.5 / scan speed (mm/s), in milliseconds.';
+dtiLabel=findobj(settings,'Text','DTI at 500 nm (ms)');
+dtiLabel.FontSize=10;dtiLabel.WordWrap='on';settings.RowHeight{5}=34;
 power = field(settings,6,'Power (%)',20 * ~connected,[0 100]);
 powerReading=uilabel(settings,'FontColor',fg,'HorizontalAlignment','right');
 powerReading.Layout.Row=7;powerReading.Layout.Column=2;
@@ -131,7 +132,7 @@ updateDetails();
         end
         recipe = scene.scanSettings(index,design.DefaultScanSettings);
         speed.Value=recipe.ScanSpeed_mm_s;
-        pdt.Value=.5/speed.Value;
+        dti.Value=.5/speed.Value;
         power.Value = recipe.Power_pct;
         xy.Value=recipe.XYResolution_um;
         zStep.Value = recipe.ZStep_um;
@@ -160,7 +161,7 @@ updateDetails();
 
     function edit(src,~)
         if running, return; end
-        pdt.Value=.5/speed.Value;
+        dti.Value=.5/speed.Value;
         if selected > 0
             checkpoint();
             if any(src==[zA,zB,diameter])
@@ -257,6 +258,20 @@ updateDetails();
             end
             if isequal(getappdata(app.UIFigure,'WPStageScanActive'),true)
                 uialert(win,'A WayPoint scan is already active.','Ablation');
+                return;
+            end
+        end
+        if connected
+            try
+                snapshot=struct('Kind','Design queue','Scene',scene.snapshot(), ...
+                    'PreparedQueue',design.hScanPlan,'DefaultRecipe',design.DefaultScanSettings, ...
+                    'AdvancedSettings',advanced,'AppSettings',app.Settings, ...
+                    'MATLABVersion',version,'Computer',computer);
+                snapshot.DTI500nm_ms=cellfun(@(part).5/part.Config.ScanSpeed_mm_s,queue);
+                files=wpSaveScanSnapshot(snapshot,'design-queue');
+                setappdata(win,'DesignLastRunSnapshot',files);
+            catch ME
+                uialert(win,sprintf('Scan parameters could not be saved. Scan was not started.\n%s',ME.message),'Ablation');
                 return;
             end
         end

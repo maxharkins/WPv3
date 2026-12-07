@@ -32,7 +32,11 @@ Python dependency. Build output and runtime logs are ignored by Git.
 
 Restart WP after updating these files. WP connects to `127.0.0.1:49305`, reconnects
 when the service returns, and reports unknown/stale XY while it is unavailable.
-It does not launch another copy or take ownership of the serial port. Existing
+WP automatically launches a hidden motion-enabled service when the default endpoint
+is absent. WP-launched services exit after five seconds without a client, once
+controlled-stop handling and controller release finish; this also cleans up after
+MATLAB exits. Client resets can reconnect during that grace period. Separately
+launched services remain running. WP never takes ownership of the serial port. Existing
 WP sessions must be closed first to release their old direct serial handle.
 Right-click the stage position readout for **Stop XY stage**. This submits stop
 from the callback without waiting for the display timer.

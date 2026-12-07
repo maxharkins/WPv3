@@ -67,11 +67,34 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
     setappdata(app.UIFigure,'WPStageScanActive',true);
     guard=onCleanup(@()finishChannel(app,beam,previousLock));
     try
-        logEvent('run_started',struct('tiles',numel(plan.Tiles),'segments',plan.Segments));
+        snapshot=struct('Kind','Scan plan','Plan',plan,'AppSettings',app.Settings, ...
+            'StageState',client.Latest,'InitialZ_um',zNow,'SoftwareBounds_um',bounds, ...
+            'PlaybackSettings',struct('LeadIn_s',lead,'TailOut_s',tail, ...
+                'OptimizeAO',~preposition,'PrepositionSoftwareBeam',preposition, ...
+                'SynchronizedBeamAO',synced,'PowerFrac',plan.Config.Power_pct/100), ...
+            'Hardware',struct('XScannerClass',class(hx),'YScannerClass',class(hy), ...
+                'BeamClass',class(beam),'XTravelRange_deg',hx.travelRange, ...
+                'YTravelRange_deg',hy.travelRange, ...
+                'XDevice',hx.hAOControl.deviceName,'XChannel',hx.hAOControl.channelID, ...
+                'YDevice',hy.hAOControl.deviceName,'YChannel',hy.hAOControl.channelID), ...
+            'MATLABVersion',version,'Computer',computer);
+        if isfield(plan.Config,'ScanSpeed_mm_s')
+            snapshot.DTI500nm_ms=.5/plan.Config.ScanSpeed_mm_s;
+        end
+        result.parameterFiles=wpSaveScanSnapshot(snapshot,[prefix 'parameters']);
+        logEvent('run_started',struct('tiles',numel(plan.Tiles),'segments',plan.Segments, ...
+            'parameterFiles',result.parameterFiles));
+        finishLog();
         blank();
         started=tic;
         prepared=prepareLayers();
         recordTiming('prepare_all_waveforms',started,NaN);
+        snapshot.PreparedLayers=prepared;
+        snapshot.CalibrationModel=model;
+        snapshot.ParameterFiles=result.parameterFiles;
+        result.playbackFiles=wpSaveScanSnapshot(snapshot,[prefix 'playback']);
+        logEvent('playback_prepared',struct('playbackFiles',result.playbackFiles));
+        finishLog();
         if ~strcmpi(app.hSI.acqState,'idle'),error('WPChannel:Busy','ScanImage must be idle.');end
         if ~synced
             firstTile=find(~cellfun(@isempty,prepared),1);
@@ -189,7 +212,8 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
                     if any(~isfinite(seg) | abs(seg)>ablationFOV/2-5+1e-6,'all')
                         error('WPChannel:FOV','An exposure path exceeds the usable zoom-%g ablation field.',ablationZoom);
                     end
-                    [waveforms{i},model]=playPreexistingPathSIStyle(hx,hy,seg(:,1),seg(:,2),samplePeriod, ...
+                    scanXY=wpStageLocalToScanXY(seg);
+                    [waveforms{i},model]=playPreexistingPathSIStyle(hx,hy,scanXY(:,1),scanXY(:,2),samplePeriod, ...
                         beamOptions{:},preparationOptions{:},'Model',model,'PrepareOnly',true);
                 end
                 layers{t}{zi}=struct('waveforms',{waveforms},'counts',counts);
@@ -203,6 +227,7 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
             'PreparedWaveform',waveform,'RunTask',runTask, ...
             'BeforeExposure',@()recordBeforeExposure(started));
         elapsed=toc(started);
+        logEvent('playback_statistics',stats);
         for entry=stats.setupTiming
             appendTiming(entry.operation,entry.seconds,NaN,playbackTime+seconds(entry.ended_s));
         end
@@ -256,6 +281,10 @@ function result = wpRunChannelPlan(app,plan,cancelled,progress,withinWorkflow,ac
         saveRecord();
         waitForLogWrite();
         logStream.Flush();
+        if isfield(result,'parameterFiles')
+            recordFile=[result.parameterFiles.mat(1:end-4) '-result.mat'];
+            save(recordFile,'result','-v7.3');
+        end
     end
     function recordTiming(operation,started,waveform)
         appendTiming(operation,toc(started),waveform);

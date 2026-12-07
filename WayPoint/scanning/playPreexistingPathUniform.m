@@ -28,7 +28,7 @@ function [stats, model] = playPreexistingPathUniform(hX, hY, x_um, y_um, PDT_s, 
 %   'TurnBlank_s'          ([]) extra blank pad around detected turns
 %   'SpeedPowerComp'       (true) scale beam by local commanded step length
 %   'MaxPowerFrac'         (1) clip for compensated beam fraction
-%   'AllowUnsyncedBeam'    (false) allow software-timed beam fallback
+%   'AllowUnsyncedBeam'    (true) allow software-timed beam fallback
 %   'ParkWhenDone'         (false) park both galvos after playback
 
 p = inputParser;
@@ -48,7 +48,7 @@ p.addParameter('TurnAngle_deg', 45, @(x) isnumeric(x) && isscalar(x) && x > 0 &&
 p.addParameter('TurnBlank_s', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x >= 0));
 p.addParameter('SpeedPowerComp', true, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('MaxPowerFrac', 1, @(x) isnumeric(x) && isscalar(x) && x > 0 && x <= 1);
-p.addParameter('AllowUnsyncedBeam', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('AllowUnsyncedBeam', true, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('ParkWhenDone', false, @(x) islogical(x) || ismember(x, [0 1]));
 p.parse(varargin{:});
 
@@ -278,7 +278,7 @@ end
 
 stats = struct( ...
     'ScanSpeed_mm_s', spacing_um_eff/PDT_s/1000, ...
-    'EquivalentPDT500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
+    'DTI500nm_ms', .5/(spacing_um_eff/PDT_s/1000), ...
     'traversalDuration_s', nExpose*PDT_s, ...
     'Fs_Hz', Fs, ...
     'N_total', N, ...

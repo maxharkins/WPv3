@@ -9,9 +9,9 @@ function testDesignScanQueue()
     assert(isgraphics(win) && strcmp(win.Visible,'on') && strcmp(app.UIFigure.Visible,'off'));
     assert(isequal(wpOpenDesignWorkspace(app),win));
     assert(isequal(design.hWindow,win));
-    pdtLabel=findobj(win,'Text','Equivalent PDT at 500 nm (ms)');
-    pdt=findobj(pdtLabel.Parent,'Type','uinumericeditfield');
-    readonly=arrayfun(@(h)strcmp(h.Editable,'off'),pdt);
+    dtiLabel=findobj(win,'Text','DTI at 500 nm (ms)');
+    dti=findobj(dtiLabel.Parent,'Type','uinumericeditfield');
+    readonly=arrayfun(@(h)strcmp(h.Editable,'off'),dti);
     assert(any(readonly));
     assert(isempty(findobj(win,'Text','Beam waist (µm)')));
     assert(isempty(findobj(win,'Text','Beam overlap (%)')));

@@ -1,5 +1,6 @@
 function wpInitializeStageClient(app,port)
     if nargin < 2, port=49305; end
+    if port==49305, wpEnsureStageService(); end
     previous = getappdata(app.UIFigure,'WPStageClient');
     if ~isempty(previous) && isvalid(previous), delete(previous); end
     previousTimer = getappdata(app.UIFigure,'WPStageDisplayTimer');

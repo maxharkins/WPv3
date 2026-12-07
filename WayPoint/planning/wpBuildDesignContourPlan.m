@@ -7,6 +7,7 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
     validateattributes(cfg.(timingField),{'numeric'},{'scalar','real','finite','positive'});
     validateattributes(cfg.Power_pct,{'numeric'},{'scalar','finite','>=',0,'<=',100});
     validateattributes(cfg.BeamOverlap,{'numeric'},{'scalar','finite','>=',0,'<=',.9});
+    if ~isfield(cfg,'AllowUnsyncedBeam'),cfg.AllowUnsyncedBeam=true;end
     cfg.AllowUnsyncedBeam=logical(cfg.AllowUnsyncedBeam);
     spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
     if isfield(cfg,'XYResolution_um'),spacing=cfg.XYResolution_um;end
@@ -79,28 +80,23 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
     if total==0,error('WPDesign:Empty','The object has no contour at the planned Z planes.');end
     strokes=0;
     for ti=1:numel(tiles)
+        if checkRasterTurns
+            % Test boundary turns near the origin, without global clipping.
+            localPolygon=translate(o.Polygon,-tiles(ti).XY);
+        end
         tiles(ti).StrokePaths=cell(size(tiles(ti).Z));tiles(ti).StrokeEdges=cell(size(tiles(ti).Z));
         for zi=1:numel(tiles(ti).Z)
             segments=tiles(ti).Segments{zi};
             if rasterFill
-                segments=sortrows(segments,2);
-                path=wpChannelRasterPath(segments);
-                turns=vecnorm(path(3:2:end,:)-path(2:2:end-2,:),2,2);
-                split=false(size(turns));
-                % A convex polygon clipped to a tile remains convex. Skip
-                % line clipping there, including turns along its boundary.
                 if checkRasterTurns
-                    for j=find(turns>1e-8).'
-                        turn=path(2*j:2*j+1,:)+tiles(ti).XY;
-                        [~,outside]=intersect(o.Polygon,turn);
-                        split(j)=any(vecnorm(diff(outside),2,2)>1e-8);
-                    end
+                    [paths,counts,turnLength]=wpPolygonRasterPaths(segments,localPolygon);
+                else
+                    % Convex fills have one continuous serpentine per tile.
+                    path=wpChannelRasterPath(sortrows(segments,2));
+                    paths={path};counts=size(segments,1);
+                    turnLength=sum(vecnorm(path(3:2:end,:)-path(2:2:end-2,:),2,2));
                 end
-                stops=[find(split);size(segments,1)];
-                starts=[1;stops(1:end-1)+1];
-                paths=arrayfun(@(a,b)path(2*a-1:2*b,:),starts,stops,'UniformOutput',false);
-                counts=stops-starts+1;
-                lengthUm=lengthUm+sum(turns(~split));
+                lengthUm=lengthUm+turnLength;
             else
                 [paths,counts]=wpDesignContourStrokes(segments,Inf);
             end
