@@ -38,14 +38,13 @@ bh = p.Results.BeamHandle; pf = p.Results.PowerFrac;
 doPark = logical(p.Results.ParkWhenDone);
 
 assert(isvector(x_um)&&isvector(y_um)&&numel(x_um)==numel(y_um), 'x_um and y_um must be same-length vectors.');
-assert(all(abs(x_um)<=500 & abs(y_um)<=500), 'Coordinates must lie within ±500 µm.');
+wpValidateGalvoCoordinates(x_um,y_um);
 assert(PDT_s>0,'PDT_s must be > 0');
 Fs = 1/PDT_s;
 
 % ---- Uniform arc-length resample to canonical raster spacing ----
-x = x_um(:); y = y_um(:);
-dx = diff(x); dy = diff(y);
-s = [0; cumsum(hypot(dx,dy))];
+[points,s]=wpPathArcLength([x_um(:) y_um(:)]);
+x=points(:,1);y=points(:,2);
 L = s(end); assert(L>0,'Zero-length path.');
 s_uniform = (0:rasterSpacing_um:L).';
 if s_uniform(end) < L, s_uniform(end+1) = L; end

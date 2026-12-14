@@ -1,0 +1,16 @@
+cd(fileparts(fileparts(mfilename('fullpath'))));addpath(genpath(pwd));addpath(fullfile(pwd,'build','pmt-recovery-candidate'));
+updated=fileread(fullfile(pwd,'build','pmt-recovery-candidate','PmtQueueHarness.m'));
+updated=strrep(updated,'PmtQueueHarness','CachedPmtQueueHarness');
+first=strfind(updated,"                ready=false;reply='';buffer='';data=obj.hSerial.UserData;");
+last=strfind(updated,'                stop(obj.TimeoutTimer);');last=last(find(last>first,1));
+old=[updated(1:first-1) sprintf('                [ready,reply]=obj.readBufferedReply();\n                if ~ready,return;end\n') updated(last:end)];
+file=fullfile(pwd,'build','pmt-recovery-candidate','CachedPmtQueueHarness.m');
+fid=fopen(file,'w');fwrite(fid,old);fclose(fid);rehash;
+c=CachedPmtQueueHarness();before=metaclass(c);assert(~any(strcmp({before.MethodList.Name},'readBufferedReply')));
+pause(1.1);
+fid=fopen(file,'w');fwrite(fid,updated);fclose(fid);rehash;
+c.writeCommand('A',[]);c.hSerial.Replies={'12'};c.replyAvailable();
+assert(isempty(c.errorMsg)&&~c.replyPending,'Existing loaded object did not pick up inlined callback');
+after=metaclass(c);assert(isequal(sort({before.MethodList.Name}),sort({after.MethodList.Name})));
+fprintf('PASS: same already-loaded object accepts the inlined callback with no added class methods\n');
+run(fullfile(pwd,'calibration_output','test_pmt_buffer_and_hidden.m'));

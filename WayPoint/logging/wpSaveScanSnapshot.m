@@ -13,7 +13,7 @@ function paths=wpSaveScanSnapshot(snapshot,kind,folder)
     snapshot.Outputs=paths;
     % MAT retains polyshape geometry and exact numeric arrays. JSON represents
     % polygons by their vertices, and dates/functions by readable strings.
-    save(paths.mat,'snapshot','-v7.3');
+    save(paths.mat,'snapshot','-v7.3','-nocompression');
     text=jsonencode(readable(snapshot),'PrettyPrint',true);
     fid=fopen(paths.json,'w','n','UTF-8');
     if fid<0,error('WPScan:SnapshotWrite','Cannot open scan metadata: %s',paths.json);end
@@ -24,10 +24,22 @@ function paths=wpSaveScanSnapshot(snapshot,kind,folder)
     end
 end
 function closeFile(fid)
-    if any(fopen('all')==fid),fclose(fid);end
+    % The success path already checked fclose's result. On error, close only
+    % this snapshot's descriptor; querying all open files is deprecated.
+    try
+        name=fopen(fid);
+        if ~isempty(name),fclose(fid);end
+    catch
+        % An already-closed descriptor needs no cleanup.
+    end
 end
 function value=readable(value)
-    if isa(value,'polyshape')
+    if (isnumeric(value)||islogical(value)) && numel(value)>4096
+        % Exact samples remain in the MAT snapshot. Expanding millions of
+        % repeated waveform samples as JSON stalls preparation unnecessarily.
+        value=struct('Storage','Exact array in companion MAT snapshot', ...
+            'Class',class(value),'Size',size(value),'Elements',numel(value));
+    elseif isa(value,'polyshape')
         value=struct('Type','polyshape','Vertices_um',value.Vertices);
     elseif isa(value,'datetime')||isa(value,'duration')
         value=string(value);

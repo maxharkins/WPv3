@@ -2,7 +2,6 @@ function wpRefreshStageDisplay(app,client)
 % Display-only path, capped at 4 Hz. Never calls refreshPlot or reads hardware.
     if ~isvalid(app) || ~isgraphics(app.UIFigure) || ~isvalid(client), return; end
     displayClock=tic;
-    client.pump(); % Consume queued telemetry even if the receive timer ran late.
     [fresh,state] = client.isFresh(1000); % Display the snapshot actually checked.
     if fresh
         xy = state.reported_xy_um(:).';

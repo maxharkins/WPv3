@@ -23,6 +23,7 @@ function layers = sliceTriangulationToScanPaths(triObj, cfg)
 %       cfg.orderMode     = "greedy";% "greedy" (default)
 %       cfg.maxContours   = inf;     % optional limit per layer
 %       cfg.verbose       = false;
+%       cfg.contoursOnly  = false;  % skip resampling/ordering for filled planning
 %
 % OUTPUT
 %   layers : struct array with one element per Z plane:
@@ -61,6 +62,10 @@ end
 
 % Define slice planes (inclusive)
 zPlanes = (zMin:cfg.zStep:zMax) + cfg.zOffset;
+if isfield(cfg,'zPlanes') && ~isempty(cfg.zPlanes)
+    validateattributes(cfg.zPlanes,{'numeric'},{'vector','finite','real'});
+    zPlanes=cfg.zPlanes(:).';
+end
 nZ = numel(zPlanes);
 
 layers = repmat(struct('z',[],'paths',{{}},'path',[],'contours',{{}}), nZ, 1);
@@ -88,6 +93,11 @@ for k = 1:nZ
     % Optional limit
     if numel(contours) > cfg.maxContours
         contours = contours(1:cfg.maxContours);
+    end
+
+    if cfg.contoursOnly
+        layers(k).z=z0;layers(k).contours=contours;
+        continue;
     end
 
     % 3) Resample contours at xySpacing
@@ -147,6 +157,7 @@ cfg = local_def(cfg, 'keepOpen',  false);
 cfg = local_def(cfg, 'orderMode', "greedy");
 cfg = local_def(cfg, 'maxContours', inf);
 cfg = local_def(cfg, 'verbose',   false);
+cfg = local_def(cfg, 'contoursOnly', false);
 
 % sanity
 cfg.xySpacing = double(cfg.xySpacing);

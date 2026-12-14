@@ -1,0 +1,9 @@
+cd(fileparts(fileparts(mfilename('fullpath'))));addpath(genpath(pwd));
+files={'geometry/transforms/wpPlaceDesignMesh.m','geometry/transforms/applyScaleRotateAndCenter.m', ...
+ 'geometry/slicing/sliceTriangulationToScanPaths.m','planning/wpBuildDesignMeshPlan.m', ...
+ 'planning/wpBuildDesignScenePlan.m','app/helpers/wpDesignMeshDialog.m', ...
+ 'app/helpers/wpDesignAblationPanel.m','app/helpers/wpOpenDesignWorkspace.m','models/WPDesignScene.m'};
+for k=1:numel(files),issues=checkcode(files{k},'-id');assert(~any(strcmp({issues.id},'PARSE')),'Parse error: %s',files{k});end
+fprintf('PASS: changed STL workflow files parse\n');
+testDesignMeshVolume;
+testObjectiveSettings;

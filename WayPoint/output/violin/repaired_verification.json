@@ -1,0 +1,39 @@
+{
+  "watertight": true,
+  "winding_consistent": true,
+  "bounds": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      206.93600463867188,
+      580.722412109375,
+      66.9645004272461
+    ]
+  ],
+  "faces": 339970,
+  "slicer": {
+    "Fields": 1,
+    "Segments": 17132,
+    "FieldLayers": 68,
+    "Planes": 68,
+    "Dimensions_um": [
+      206.93600463867188,
+      580.722412109375,
+      66.9645004272461
+    ],
+    "SegmentsPerField": [
+      {
+        "xy_um": [
+          103.46800232,
+          290.36120605
+        ],
+        "layers": 68,
+        "segments": 17132
+      }
+    ],
+    "Seconds": 1.7151429001241922
+  }
+}

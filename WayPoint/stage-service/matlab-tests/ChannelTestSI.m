@@ -13,6 +13,7 @@ classdef ChannelTestSI < handle
         GrabCalls=0
         SliceDoneDelay_s=0
         SliceDoneFcn=[]
+        BeforeSnapshotFcn=[]
     end
     methods
         function obj=ChannelTestSI()
@@ -41,6 +42,7 @@ classdef ChannelTestSI < handle
                     if ~wpMosaicContinuation('preserveZ',stack)
                         obj.hMotors.moveSample([NaN NaN stack.arbitraryZs(zi)],false);
                     end
+                    if ~isempty(obj.BeforeSnapshotFcn),obj.BeforeSnapshotFcn();end
                     wpMosaicContinuation('snapshot',stack);
                     for f=1:stack.framesPerSlice
                         if frame>0,t.writeDirectory();end

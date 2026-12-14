@@ -48,7 +48,7 @@ function data = applyScaleRotateAndCenter(data)
     answer = inputdlg(prompt, 'Confirm Scale', [1 60; 1 60]);
 
     if isempty(answer)
-        error('Import cancelled by user.');
+        error('WPImport:Cancelled','Import cancelled by user.');
     end
 
     targetLen   = str2double(answer{1});

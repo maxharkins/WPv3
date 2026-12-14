@@ -1,6 +1,8 @@
 #include "simulator.hpp"
+#include "async_diagnostics.hpp"
 #include <iostream>
 #include <memory>
+#include <future>
 
 namespace {
 void require(bool ok,const std::string& message){if(!ok)throw std::runtime_error(message);}
@@ -22,6 +24,23 @@ struct Rig {
 };
 }
 int main(){try {
+    {
+        std::promise<void> entered,release;
+        auto enteredFuture=entered.get_future();auto released=release.get_future().share();
+        std::atomic<bool> first{true};
+        wp::AsyncDiagnostics log([&](const std::string&){
+            if(first.exchange(false)){entered.set_value();released.wait();}
+        },64);
+        log.enqueue("initial");
+        bool started=enteredFuture.wait_for(std::chrono::seconds(2))==std::future_status::ready;
+        if(!started){release.set_value();require(false,"Diagnostic writer did not start");}
+        auto producer=std::async(std::launch::async,[&]{for(int i=0;i<10000;i++)log.enqueue(std::string(32,'x'));});
+        bool finished=producer.wait_for(std::chrono::milliseconds(500))==std::future_status::ready;
+        release.set_value();producer.get();
+        require(finished,"Blocked diagnostic disk must not block the control producer");
+        require(log.dropped()>0,"Diagnostic queue must remain bounded under a stalled disk");
+        std::cout<<"PASS: blocked diagnostic sink cannot block producer; backlog remains bounded\n";
+    }
     {
         Rig r(true,false);r.connect();r.command("1","MOVE ABS -11000 -30000 100");r.advance(100);
         require(r.moves()==1,"Normal operation must not retain the initial benchmark box");

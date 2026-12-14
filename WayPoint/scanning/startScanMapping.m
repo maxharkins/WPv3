@@ -15,6 +15,7 @@ function startScanMapping(hWP,mode)
 
     if nargin<2,mode='new';end
     mode=validatestring(mode,{'new','resume'});
+    wpValidateAblationPaths(hWP.hStacks.ScanPaths);
     if isequal(getappdata(hWP.UIFigure,'WPStageScanActive'),true)
         error('WPStage:ScanActive','A WP stage scan is already active.');
     end
@@ -72,6 +73,7 @@ function startScanMapping(hWP,mode)
         PDT_s = hWP.Settings.PixelDwellTime_ms / 1000;   % seconds
         beamWaistDiameter_um = hWP.Settings.BeamWaistDiameter_um; % µm
         rasterSpacing_um = wpRasterSpacingFromBeamWaist(beamWaistDiameter_um);
+        ablationFOV = wpAblationFOV(microns2zoom(min(hWP.Settings.FOVSize_um)));
         leadS = 0.004;
         tailS = 0.002;
 
@@ -304,27 +306,28 @@ function startScanMapping(hWP,mode)
             title(scanPathAx, 'ScanPath');
             xlabel(scanPathAx, 'x (µm)');
             ylabel(scanPathAx, 'y (µm)');
-            xlim(scanPathAx, [-500 500]);
-            ylim(scanPathAx, [-500 500]);
+            xlim(scanPathAx, [-1 1]*ablationFOV/2);
+            ylim(scanPathAx, [-1 1]*ablationFOV/2);
             drawnow;
 
             % ---- time estimate
             totalLength_um = 0;
             for cIdx = 1:numel(chunks)
                 segXY = chunks(cIdx).xy;
-                if any(~isfinite(segXY(:))) || any(any(abs(segXY(:,1:2)) > 500))
+                playbackXY=segXY(:,1:2)+[-55 16];
+                if any(~isfinite(playbackXY(:))) || any(abs(playbackXY)>ablationFOV/2+1e-8,'all')
                     error('WPScan:GalvoXYBounds', ...
                         ['Galvo XY scan trajectory rejected at tile %d, layer %d, segment %d ' ...
                          '(travel=%d; target Z %.2f um in ScanImage zeroed sample frame).\n' ...
                          'Trajectory coordinates supplied for tile-local galvo playback: ' ...
                          'X [%.3f, %.3f] um; Y [%.3f, %.3f] um. ' ...
-                         'Each axis must be finite and within [-500, +500] um.\n' ...
-                         'This limit applies to the XY scan trajectory before the playback offset [-55, +16] um, ' ...
+                         'After the playback offset [-55, +16] um, each axis must be finite and within +/-%.3f um.\n' ...
+                         'This limit applies to the tile-local XY scan trajectory, ' ...
                          'not stage XY tile centers or Z. No waveform was played for this layer.\n' ...
                          'Check that the scan geometry has been clipped to each tile and expressed relative to its center; ' ...
                          'planning stage tile centers alone does not split a whole-mesh trajectory.'], ...
                         tileIdx, zIdx, cIdx, chunks(cIdx).isTravel, zWorld, ...
-                        min(segXY(:,1)), max(segXY(:,1)), min(segXY(:,2)), max(segXY(:,2)));
+                        min(segXY(:,1)), max(segXY(:,1)), min(segXY(:,2)), max(segXY(:,2)),ablationFOV/2);
                 end
                 totalLength_um = totalLength_um + sum(hypot(diff(segXY(:,1)), diff(segXY(:,2))));
             end

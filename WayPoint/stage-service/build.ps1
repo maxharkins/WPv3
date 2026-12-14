@@ -1,6 +1,6 @@
-param([string]$Compiler = '')
+param([string]$Compiler = '',[string]$BuildDirectory = '')
 $ErrorActionPreference = 'Stop'
-$buildDir = Join-Path $PSScriptRoot 'build'
+$buildDir = if($BuildDirectory){[IO.Path]::GetFullPath($BuildDirectory)}else{Join-Path $PSScriptRoot 'build'}
 $null = New-Item -ItemType Directory -Force -Path $buildDir
 if (-not $Compiler) {
     $zig = Get-Command zig -ErrorAction SilentlyContinue

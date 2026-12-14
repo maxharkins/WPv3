@@ -1,0 +1,3 @@
+from pathlib import Path
+p=Path('app/helpers/wpDesignAblationPanel.m');s=p.read_text(encoding='utf-8');s=s.replace("counts = uilabel(run,'FontColor',fg,'FontSize',11,'WordWrap','on','Tag','DesignRunCounts');", "counts = uieditfield(run,'text','Editable','off','BackgroundColor',bg,'FontColor',fg,'FontSize',11,'Tag','DesignRunCounts');",1).replace('counts.Text','counts.Value').replace("'Object %d/%d | Tile %d/%d | Z %d/%d | %.0f%%'", "'Obj %d/%d  Tile %d/%d  Z %d/%d | %.0f%%'");p.write_bytes(s.encode('utf-8'))
+p=Path('stage-service/matlab-tests/testAblationRunIndicators.m');s=p.read_text(encoding='utf-8').replace(',c.Text);',',c.Value);');p.write_bytes(s.encode('utf-8'))

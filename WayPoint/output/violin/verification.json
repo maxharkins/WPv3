@@ -1,0 +1,23 @@
+{
+  "source_watertight": true,
+  "output_watertight": false,
+  "winding_consistent": true,
+  "positive_volume": true,
+  "bounds": [
+    [
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      206.93600463867188,
+      580.722412109375,
+      66.9645004272461
+    ]
+  ],
+  "retained_thickness_fraction": 0.5999999931640845,
+  "flat_cap_triangles": 2980,
+  "flat_cap_area": 3672.5966208183745,
+  "faces": 480662,
+  "open_edges": 0
+}

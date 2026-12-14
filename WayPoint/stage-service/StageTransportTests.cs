@@ -6,7 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
-using WayPoint;
+using WayPointTransportV2;
 
 class StageTransportTests {
     sealed class Peer : IDisposable {
@@ -53,6 +53,23 @@ class StageTransportTests {
         Stopwatch clock=Stopwatch.StartNew();while(!check()) {if(clock.ElapsedMilliseconds>1500)throw new Exception(message);Thread.Sleep(2);}
     }
     static void Main() {
+        var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        using(var sender=new TcpClient()) {
+            sender.Connect(IPAddress.Loopback,((IPEndPoint)listener.LocalEndpoint).Port);
+            using(var receiver=listener.AcceptTcpClient()) {
+                Require(receiver.Available==0,"Expected an initial empty socket");
+                sender.GetStream().WriteByte(42);
+                Until(()=>receiver.Available>0,"Race test byte did not arrive");
+                Require(StageTransportClient.AvailableOrClosed(receiver.Client,0)>0,
+                    "Data arriving between Available and Poll was mistaken for disconnect");
+                Require(receiver.GetStream().ReadByte()==42,"Race test byte lost");
+                sender.Client.Shutdown(SocketShutdown.Send);
+                Until(()=>receiver.Client.Poll(0,SelectMode.SelectRead),"Real EOF did not arrive");
+                Require(StageTransportClient.AvailableOrClosed(receiver.Client,0)==-1,"Real disconnect not detected");
+            }
+        }
+        listener.Stop();
+        Console.WriteLine("PASS: stale Available=0 plus newly readable data stays connected; genuine EOF disconnects");
         using(Peer peer=new Peer()) {
             peer.State("one",1);Until(()=>peer.Client.Capture().State!=null,"Initial snapshot missing");
             for(int i=2;i<=100;i++)peer.State("one",i);

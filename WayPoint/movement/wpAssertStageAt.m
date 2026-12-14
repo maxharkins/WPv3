@@ -2,8 +2,23 @@ function wpAssertStageAt(app,xy)
 % Recheck the confirmed tile at finite acquisition boundaries, never by serial.
     client = wpGetStageClient(app);
     try
-        client.waitForFresh(10,@()app.isCancelled);
-        client.assertReady();
+        started=tic;
+        while true
+            remaining=10-toc(started);
+            if remaining<=0
+                error('WPStage:Stale','Stage telemetry did not remain fresh for the readiness check within 10 seconds.');
+            end
+            client.waitForFresh(remaining,@()app.isCancelled);
+            try
+                client.assertReady();
+                break;
+            catch ME
+                if ~strcmp(ME.identifier,'WPStage:Stale') || app.isCancelled
+                    rethrow(ME);
+                end
+                pause(.02);
+            end
+        end
         state=client.Latest;
         planned=xy(1:2); target=wpStageReadbackTarget(planned,state);
         actual=state.reported_xy_um(:);

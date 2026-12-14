@@ -6,7 +6,7 @@ const path = require('node:path');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 const children = [];
 function launch(timeout) {
-    const child = spawn(path.join(__dirname,'build','proscan-service.exe'),
+    const child = spawn(process.env.WP_STAGE_TEST_EXE || path.join(__dirname,'build','proscan-service.exe'),
         ['--simulate','--tcp-port','49316','--idle-exit-ms',String(timeout)],{windowsHide:true});
     children.push(child);
     child.output='';

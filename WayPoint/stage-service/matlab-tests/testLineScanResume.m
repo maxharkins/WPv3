@@ -106,7 +106,7 @@ end
 
 function [app,client]=makeApp()
     app=LineScanTestApp();app.hSI=LineScanTestSI();
-    app.Settings=struct('FOVSize_um',100,'StageSettle_ms',100,'Power_pct',10, ...
+    app.Settings=struct('FOVSize_um',200,'StageSettle_ms',100,'Power_pct',10, ...
         'PixelDwellTime_ms',.002,'BeamWaistDiameter_um',.8,'FramesPerSlice',1,'ZTraversalMode','ascending');
     app.hMask=struct('Position',[0 0 0]);s=Stacks();s.isMeshScan=true;
     s.StagePath=[0 0 0;300 0 0];app.aPath.Coordinates=s.StagePath;

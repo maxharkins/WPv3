@@ -4,7 +4,7 @@ function importFile(obj, filePath)
     % Select file
     % ------------------------------------------------------------
     if nargin < 2
-        startDir = resolveDefaultImportDir();
+        startDir = wpDefaultImportDir();
         [file, path] = uigetfile(fullfile(startDir, '*.*'), 'Select import file');
         if isequal(file, 0)
             filePath = [];
@@ -158,24 +158,4 @@ function importFile(obj, filePath)
     % UI refresh
     % ------------------------------------------------------------
     refreshPlot(obj);
-end
-
-function startDir = resolveDefaultImportDir()
-% Prefer known Zhang&Brown import roots inside Box.
-    zhangBrownDir = wpFindZhangBrownFolder('StartDir', pwd);
-    if ~isempty(zhangBrownDir)
-        candidates = {
-            fullfile(zhangBrownDir, 'Scan Objects')
-            fullfile(zhangBrownDir, 'ScanObjects')
-            zhangBrownDir
-        };
-        for i = 1:numel(candidates)
-            if isfolder(candidates{i})
-                startDir = candidates{i};
-                return;
-            end
-        end
-    end
-
-    startDir = pwd;
 end

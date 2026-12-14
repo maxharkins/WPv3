@@ -1,0 +1,15 @@
+cd(fileparts(fileparts(mfilename('fullpath'))));addpath(genpath(pwd));addpath(fullfile(pwd,'build','pmt-recovery-candidate'));
+run(fullfile(pwd,'calibration_output','test_pmt_candidate.m'));
+c=PmtQueueHarness();c.writeCommand('A',[]);c.hSerial.Replies={'12'};c.TimeoutFcn();
+assert(isempty(c.errorMsg)&&~c.replyPending,'Complete buffered reply falsely timed out');
+c=PmtQueueHarness();c.writeCommand('A',[]);c.writeCommand('B',[]);c.hSerial.Replies={'12'};c.TimeoutFcn();
+assert(isempty(c.errorMsg)&&c.replyPending&&strcmp(c.lastCmd,'B'),'Timeout handler faulted a newly dispatched command');
+c=PmtQueueHarness();c.writeCommand('A',[]);c.hSerial.Raw=uint8('1');c.replyAvailable();
+assert(c.replyPending&&isempty(c.errorMsg));
+c.hSerial.Raw=uint8(['2' char(13)]);c.TimeoutFcn();assert(~c.replyPending&&isempty(c.errorMsg));
+c=PmtQueueHarness();c.writeCommand('A',[]);c.hSerial.Raw=uint8('partial');clock=tic;c.TimeoutFcn();
+assert(toc(clock)<.1&&~isempty(c.errorMsg),'Partial reply blocked instead of faulting');
+c=dabs.scientifica.PMTController();assert(~ismethod(c,'resetCommunication'),'Fixture must have Hidden recovery method');
+m=metaclass(c);assert(any(strcmp({m.MethodList.Name},'resetCommunication')));
+fprintf('PASS: complete buffered replies beat timeout, partial replies never block, and Hidden metadata is detected\n');
+run(fullfile(pwd,'calibration_output','test_pmt_recovery_and_start.m'));

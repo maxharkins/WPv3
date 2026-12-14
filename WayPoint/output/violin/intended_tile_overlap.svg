@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="800" viewBox="0 0 1500 800">
+<rect width="1500" height="800" fill="#101a28"/>
+<g font-family="Segoe UI, sans-serif" fill="#edf4fc">
+<text x="60" y="68" font-size="35" font-weight="600">Your intended tile overlap</text>
+<text x="60" y="109" font-size="23" fill="#b6c9dc">XY view at one Z plane · overlap enlarged for clarity</text>
+<text x="82" y="185" font-size="25" fill="#61d0ff">Tile 1: scan all object geometry within its FOV</text>
+<text x="778" y="185" font-size="25" fill="#ffad69">Tile 2: scan all object geometry within its FOV</text>
+<rect x="160" y="240" width="620" height="360" fill="#42c5ff" fill-opacity=".18" stroke="#42c5ff" stroke-width="4"/>
+<rect x="650" y="240" width="620" height="360" fill="#ff9c50" fill-opacity=".18" stroke="#ff9c50" stroke-width="4"/>
+<rect x="650" y="240" width="130" height="360" fill="#d797ff" fill-opacity=".25"/>
+<path d="M 265 400 C 285 320 390 300 490 340 C 570 370 610 330 715 340 C 820 348 885 320 975 345 C 1060 370 1140 410 1145 450 C 1150 510 1050 530 950 495 C 850 463 790 500 715 490 C 620 478 570 515 475 500 C 375 480 265 490 265 400 Z" fill="#9be6d0" fill-opacity=".25" stroke="#b5f4e2" stroke-width="3"/>
+<path d="M650 240 V600 M780 240 V600" stroke="#d8b4fe" stroke-width="3" stroke-dasharray="8 7"/>
+<circle cx="470" cy="420" r="8" fill="#42c5ff"/><circle cx="960" cy="420" r="8" fill="#ff9c50"/>
+<path d="M470 645 H960" stroke="#f3f7ff" stroke-width="3" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+<text x="535" y="680" font-size="23">stage movement = FOV width − overlap</text>
+<path d="M650 215 H780" stroke="#e2c4ff" stroke-width="3" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+<text x="654" y="207" font-size="19" fill="#e2c4ff">overlap</text>
+<text x="60" y="745" font-size="22">Green shape = object cross-section. Within the purple strip, object geometry is scanned by both tiles.</text>
+</g><defs><marker id="arrowEnd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#f3f7ff"/></marker><marker id="arrowStart" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0 L0 5 L10 10 Z" fill="#f3f7ff"/></marker></defs></svg>

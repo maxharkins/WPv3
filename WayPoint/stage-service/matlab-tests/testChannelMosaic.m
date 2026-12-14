@@ -64,6 +64,13 @@ function testChannelMosaic(port)
     end
     editor=wpOpenDesignWorkspace(app);editorGuard=onCleanup(@()delete(editor));
     marker=findobj(editor,'Tag','DesignStageMarker');assert(all(isfinite([marker.XData marker.YData])));
+    assert(~wpStageDisplayPaused(app));
+    setappdata(app.UIFigure,'WPStageScanActive',true);
+    assert(wpStageDisplayPaused(app),'Stage display must pause during a WP scan');
+    setappdata(app.UIFigure,'WPStageScanActive',false);
+    app.hSI.acqState='grab';
+    assert(wpStageDisplayPaused(app),'Stage display must pause during ScanImage acquisition');
+    app.hSI.acqState='idle';assert(~wpStageDisplayPaused(app));
     setRegion=getappdata(editor,'SetMosaicRegion');setRegion([p-[500 500] p+[1200 900]]);
     fit=findobj(editor,'Text','Fit');
     if isa(fit,'matlab.ui.container.Menu'),fit.MenuSelectedFcn(fit,[]);else,fit.ButtonPushedFcn(fit,[]);end

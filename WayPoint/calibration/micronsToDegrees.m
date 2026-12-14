@@ -43,8 +43,10 @@ function model = calibrate_um_to_deg(zoomGrid)
     end
 
     % Gather half-FOV endpoints across zooms (symmetry ⇒ use +x only)
-    x_edge_um   = arrayfun(@(z) zoom2microns(z)/2, zoomGrid);       % [µm]
-    theta_edge  = arrayfun(@(z) deg2rad_local(localFOVdeg(z)/2), zoomGrid); % [rad]
+    % zoom2microns accepts vectors. Read the selected objective once rather
+    % than reloading its profile/preferences for every calibration sample.
+    x_edge_um   = zoom2microns(zoomGrid)/2;                       % [µm]
+    theta_edge  = deg2rad_local(localFOVdeg(zoomGrid)/2);          % [rad]
 
     % Fit the odd rational model: theta = (a1*x + a3*x^3) / (1 + c2*x^2)
     % Rearranged linear least squares: [x, x^3, -x^2.*theta] * [a1; a3; c2] = theta

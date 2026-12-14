@@ -3,6 +3,7 @@ classdef MosaicTelemetryStageClient < MosaicMemoryStageClient
         Stale=false
         RecoveryMode='fresh'
         RecoveryCalls=0
+        RecoveryTimeout=[]
     end
     methods
         function [fresh,state]=isFresh(obj,varargin)
@@ -11,12 +12,13 @@ classdef MosaicTelemetryStageClient < MosaicMemoryStageClient
         function state=waitForFresh(obj,varargin)
             if obj.Stale
                 obj.RecoveryCalls=obj.RecoveryCalls+1;
+                obj.RecoveryTimeout=varargin{1};
                 switch obj.RecoveryMode
                     case 'timeout'
                         error('WPStage:Stale','Simulated telemetry recovery timeout');
-                    case 'session'
+                    case 'recovery_session'
                         obj.Latest.session='replacement-controller';
-                    case 'position'
+                    case 'recovery_position'
                         obj.Latest.reported_xy_um=obj.Latest.reported_xy_um+[10 0];
                 end
                 obj.Stale=false;

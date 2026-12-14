@@ -32,3 +32,4 @@ output.*
 # Python caches
 __pycache__/
 *.py[cod]
+/WayPoint/.mesh-tools

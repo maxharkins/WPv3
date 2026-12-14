@@ -1,5 +1,6 @@
 function initializeApp(hWP)
     hWP.UIFigure.Visible = 'off';
+    setappdata(hWP.UIFigure,'WPApp',hWP);
     hWP.plotAxes.plotStyle.stage2D = {'EdgeColor', 'g', 'LineWidth', 2};
     hWP.plotAxes.plotStyle.stage3D = {'Color', 'g', 'LineWidth', 4};
     hWP.plotAxes.plotStyle.nodes   = {'Color', 'r', 'LineStyle', 'none', 'Marker', '.'};
@@ -8,6 +9,7 @@ function initializeApp(hWP)
     
 
     % SETTINGS:
+    hWP.Settings.ObjectiveCalibration = wpObjectiveProfile();
     hWP.Settings.ZoomFactor             = hWP.Zoom_Factor_Spinner.Value;
     hWP.Settings.FOVSize_um             = zoom2microns(hWP.Settings.ZoomFactor);
     hWP.Settings.TileOverlap_um         = hWP.Tile_Overlap_Edit_Field.Value;

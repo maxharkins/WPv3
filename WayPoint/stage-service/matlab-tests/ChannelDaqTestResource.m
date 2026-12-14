@@ -9,6 +9,7 @@ classdef ChannelDaqTestResource < handle
         reserved=true
         power=0
         counts=[]
+        FailPositivePower=false
     end
     methods
         function obj=ChannelDaqTestResource(channel)
@@ -27,6 +28,9 @@ classdef ChannelDaqTestResource < handle
         function stop(~),end
         function control(~,~),end
         function clear(obj),obj.closed=true;end
-        function setPowerFraction(obj,value),obj.power=value;end
+        function setPowerFraction(obj,value)
+            if value>0&&obj.FailPositivePower,error('Test:BeamEnable','Injected beam enable failure');end
+            obj.power=value;
+        end
     end
 end

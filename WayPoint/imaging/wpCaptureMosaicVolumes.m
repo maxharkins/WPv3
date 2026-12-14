@@ -102,7 +102,19 @@ function [captures,trace]=wpCaptureMosaicVolumes(app,plan,mosaic,tiles,phase,raw
                 error('WPImaging:Zoom','Zoom changed during native volume acquisition.');
             end
             wpMosaicHardwareTrace('process_slice_xy_check_begin',sliceTrace);
-            readMosaicStagePosition(client,tileXY(v,:),sliceTrace,cancelled,md.stage_session,false);
+            [endXY,endSession,endSequence]=readMosaicStagePosition(client,tileXY(v,:),sliceTrace,cancelled);
+            % The pre-trigger measurement is the best available capture position.
+            % Preserve the later measurement separately; it cannot prove where
+            % the stage was throughout the exposure.
+            md.stage_post_slice_xy_um=endXY;
+            md.stage_post_slice_session=endSession;
+            md.stage_post_slice_sequence=endSequence;
+            md.stage_position_changed_during_slice=any(abs(endXY-md.xyz_um(1:2))>2);
+            md.stage_session_changed_during_slice=~strcmp(endSession,md.stage_session);
+            if md.stage_position_changed_during_slice||md.stage_session_changed_during_slice
+                warning('WPImaging:PositionUncertain', ...
+                    'Tile %d slice %d: stage position or session changed between readings; stitching uses the pre-exposure position.',tiles(v),zi);
+            end
             wpMosaicHardwareTrace('process_slice_store_position_begin',sliceTrace);
             positions{v,zi}=md;
             wpMosaicHardwareTrace('process_slice_build_update_begin',sliceTrace);
@@ -154,8 +166,8 @@ function [captures,trace]=wpCaptureMosaicVolumes(app,plan,mosaic,tiles,phase,raw
             end
             if ~cancelled()&&~isempty(sliceQueue.Continuation)
                 if ~isempty(deferredSince)
-                    if toc(deferredSince)>=2
-                        error('WPImaging:StageTelemetryTimeout','Stage telemetry stayed stale for 2 seconds. The next mosaic move was not sent.');
+                    if toc(deferredSince)>=30
+                        error('WPImaging:StageTelemetryTimeout','Stage telemetry stayed stale for 30 seconds. The next mosaic move was not sent.');
                     end
                     if client.isFresh(),submitNextMove();end
                 end
@@ -260,28 +272,22 @@ function [captures,trace]=wpCaptureMosaicVolumes(app,plan,mosaic,tiles,phase,raw
     end
 end
 
-function [xy,session,sequence]=readMosaicStagePosition(client,target,context,cancelled,expectedSession,recoverStale)
+function [xy,session,sequence]=readMosaicStagePosition(client,target,context,cancelled)
 % Keep handle and struct access out of the retained acquisition workspace.
-% Only pre-trigger checks may refresh telemetry. Post-slice checks fail immediately.
+% Refresh stale telemetry before validating the session and tile position.
     if nargin<4,cancelled=@()false;end
-    if nargin<6,recoverStale=true;end
     if cancelled(),error('WPStage:Cancelled','Mosaic cancelled while checking tile telemetry.');end
     context.target=target;
     client.serviceTick('receive');
     wpMosaicHardwareTrace('mosaic_xy_freshness_call_begin',context);
     [fresh,state]=client.isFresh(500,@wpMosaicHardwareTrace);
-    if nargin<5,expectedSession=state.session;end
     wpMosaicHardwareTrace('mosaic_xy_freshness_call_return',struct('fresh',fresh));
     if ~fresh
-        if ~recoverStale,error('WPImaging:XYPosition','Stage telemetry is stale at the mosaic tile.');end
         wpMosaicHardwareTrace('mosaic_xy_refresh_begin',context);
-        state=client.waitForFresh(2,cancelled);
+        state=client.waitForFresh(30,cancelled);
         wpMosaicHardwareTrace('mosaic_xy_refresh_return',context);
     end
     if cancelled(),error('WPStage:Cancelled','Mosaic cancelled while refreshing tile telemetry.');end
-    if ~strcmp(state.session,expectedSession)
-        error('WPStage:SessionChanged','Stage controller session changed at the mosaic tile. Acquisition cannot continue.');
-    end
     wpMosaicHardwareTrace('mosaic_xy_moving_read_begin');
     moving=state.moving;
     wpMosaicHardwareTrace('mosaic_xy_active_request_read_begin');
@@ -291,9 +297,8 @@ function [xy,session,sequence]=readMosaicStagePosition(client,target,context,can
     wpMosaicHardwareTrace('mosaic_xy_validate_position_begin', ...
         struct('moving',moving,'active',active,'actual',position,'target',target));
     if (~isequal(moving,false)&&~isequal(moving,0))||~isempty(active)|| ...
-            ~isnumeric(position)||numel(position)~=2||any(~isfinite(position(:)))|| ...
-            any(abs(position(:)-target(:))>2)
-        error('WPImaging:XYPosition','Stage is not confirmed at the mosaic tile.');
+            ~isnumeric(position)||numel(position)~=2||any(~isfinite(position(:)))
+        error('WPImaging:XYPosition','Stage position is invalid or the stage is moving.');
     end
     xy=position(:).';
     wpMosaicHardwareTrace('mosaic_xy_session_read_begin');

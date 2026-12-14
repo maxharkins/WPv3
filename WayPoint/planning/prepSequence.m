@@ -13,7 +13,8 @@ function prepSequence(app)
     % Overlap is the shared width between neighboring FOVs, not a margin
     % counted twice. An interior tile shares this width on each side.
     overlap = app.Tile_Overlap_Edit_Field.Value;
-    tileSpacing = app.Settings.FOVSize_um - overlap*[1 1];
+    ablationFOV=wpAblationFOV(microns2zoom(min(app.Settings.FOVSize_um)));
+    tileSpacing = ablationFOV - overlap*[1 1];
     if ~isscalar(overlap) || ~isfinite(overlap) || overlap < 0 || any(tileSpacing <= 0)
         error('WPScan:TileOverlap','Tile overlap must be nonnegative and smaller than the FOV. Spacing is FOV minus overlap.');
     end

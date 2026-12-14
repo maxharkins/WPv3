@@ -2,17 +2,8 @@ function inside=wpPolygonContainsSegment(polygon,line)
 % Test every boundary-delimited interval, including turns on polygon edges.
     tolerance=1e-7;
     a=line(1,:);d=line(2,:)-a;length2=sum(d.^2);
-    vertices=polygon.Vertices;
-    first=vertices(1:end-1,:);last=vertices(2:end,:);
-    % Close every NaN-delimited boundary independently (including holes).
-    separators=[0;find(any(isnan(vertices),2));size(vertices,1)+1];
-    for k=1:numel(separators)-1
-        indices=separators(k)+1:separators(k+1)-1;
-        if isempty(indices),continue;end
-        first(end+1,:)=vertices(indices(end),:);last(end+1,:)=vertices(indices(1),:);
-    end
-    valid=all(isfinite([first last]),2);first=first(valid,:);last=last(valid,:);
-    edge=last-first;
+    if ~isstruct(polygon),polygon=wpPolygonBoundaryData(polygon);end
+    first=polygon.First;last=polygon.Last;edge=polygon.Edge;
     cross2=@(u,v)u(:,1).*v(:,2)-u(:,2).*v(:,1);
     denominator=cross2(repmat(d,size(edge,1),1),edge);
     delta=first-a;
@@ -27,8 +18,11 @@ function inside=wpPolygonContainsSegment(polygon,line)
     end
     cuts=unique(cuts);
     points=a+((cuts(1:end-1)+cuts(2:end))/2).*d;
-    [in,on]=inpolygon(points(:,1),points(:,2),vertices(:,1),vertices(:,2));
-    for k=find(~(in|on)).'
+    for k=1:size(points,1)
+        % Ray parity on cached edges, restricted to edges straddling this Y.
+        active=(first(:,2)>points(k,2))~=(last(:,2)>points(k,2));
+        crossing=first(active,1)+(points(k,2)-first(active,2)).*edge(active,1)./edge(active,2);
+        if mod(nnz(crossing>points(k,1)),2),continue;end
         fraction=sum((points(k,:)-first).*edge,2)./sum(edge.^2,2);
         nearest=first+max(0,min(1,fraction)).*edge;
         if ~any(vecnorm(nearest-points(k,:),2,2)<=tolerance),inside=false;return;end

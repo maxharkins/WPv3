@@ -6,8 +6,11 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Runtime.CompilerServices;
 
-namespace WayPoint {
+[assembly: InternalsVisibleTo("stage-transport-tests")]
+
+namespace WayPointTransportV2 {
     // Immutable telemetry. Its age keeps increasing even if both peers stop.
     public sealed class StageStateFrame {
         public readonly string Json, Session;
@@ -122,12 +125,21 @@ namespace WayPoint {
                 } else throw new FormatException("Unexpected stage message");
             }
         }
+        internal static int AvailableOrClosed(Socket socket,int sampledAvailable) {
+            if(sampledAvailable==0 && socket.Poll(0,SelectMode.SelectRead)) {
+                // Readable can mean data arrived AFTER the first Available read.
+                // Only readability with zero bytes after Poll establishes EOF.
+                sampledAvailable=socket.Available;
+                if(sampledAvailable==0)return -1;
+            }
+            return sampledAvailable;
+        }
         private void Run() {
             byte[] bytes=new byte[8192]; StringBuilder buffer=new StringBuilder();
             try {
                 while(!stopping) {
-                    int available=socket.Available;
-                    if(available==0 && socket.Client.Poll(0,SelectMode.SelectRead))
+                    int available=AvailableOrClosed(socket.Client,socket.Available);
+                    if(available<0)
                         throw new InvalidOperationException("Stage service closed the connection");
                     if(available>0) {
                         int count=stream.Read(bytes,0,Math.Min(bytes.Length,available));

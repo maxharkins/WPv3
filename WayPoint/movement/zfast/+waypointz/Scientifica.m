@@ -142,7 +142,7 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 if ~isempty(obj.LastPositionTime) && toc(obj.LastPositionTime)<.35
                     return;
                 end
-                if toc(started)>=.35, break; end
+                if toc(started)>=1, break; end
                 if isempty(obj.SampleRequest), obj.requestSample(); end
                 % Let the worker respond without dispatching MATLAB callbacks.
                 System.Threading.Thread.Sleep(int32(5));
@@ -222,7 +222,7 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 obj.drain();
                 ages = [obj.requestAge(obj.SampleRequest), obj.requestAge(obj.StopRequest), ...
                     obj.requestAge(obj.MoveRequest)];
-                expired = ages > [.35 1.5 11];
+                expired = ages > [1 1.5 11];
                 if any(expired)
                     requests = {'sample','stop','move'};
                     detail = sprintf(['Z worker response timed out (%s). Pending ages in seconds ' ...

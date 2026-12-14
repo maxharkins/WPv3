@@ -4,5 +4,6 @@ function wpStageDisplayTick(displayTimer,~,app,client)
         if isvalid(displayTimer), stop(displayTimer); delete(displayTimer); end
         return;
     end
+    if wpStageDisplayPaused(app),return;end
     wpRefreshStageDisplay(app,client);
 end

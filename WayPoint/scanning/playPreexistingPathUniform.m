@@ -56,7 +56,7 @@ assert(isvector(x_um) && isvector(y_um) && numel(x_um) == numel(y_um), ...
     'x_um and y_um must be same-length vectors.');
 assert(~isempty(x_um), 'x_um/y_um cannot be empty.');
 assert(all(isfinite(x_um)) && all(isfinite(y_um)), 'x_um and y_um must be finite.');
-assert(all(abs(x_um) <= 500 & abs(y_um) <= 500), 'Coordinates must lie within +/-500 um.');
+wpValidateGalvoCoordinates(x_um,y_um);
 assert(isnumeric(PDT_s) && isscalar(PDT_s) && PDT_s > 0, 'PDT_s must be > 0.');
 
 % Parse spacing
@@ -73,16 +73,8 @@ end
 model = p.Results.Model;
 
 % Build unique polyline
-x = x_um(:);
-y = y_um(:);
-step = hypot(diff(x), diff(y));
-keep = [true; step > 0];
-x = x(keep);
-y = y(keep);
-assert(numel(x) >= 2, 'Path must contain at least two unique points.');
-
-% Arc-length parameterization
-s = [0; cumsum(hypot(diff(x), diff(y)))];
+[points,s]=wpPathArcLength([x_um(:) y_um(:)]);
+x=points(:,1);y=points(:,2);
 L = s(end);
 assert(L > 0, 'Zero-length path.');
 

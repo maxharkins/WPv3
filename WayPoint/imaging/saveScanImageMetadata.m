@@ -43,6 +43,7 @@ function metadata = saveScanImageMetadata(app,extra,sidecar)
     metadata.z_verified_by_readback=true;
     metadata.stage_session=client.Latest.session;
     metadata.stage_state_sequence=client.Latest.sequence;
+    metadata.objective_calibration=wpObjectiveProfile();
     metadata.zoom_factor=double(app.hSI.hRoiManager.scanZoomFactor);
     [metadata.fov_um,geometry]=wpImagingFOV(metadata.zoom_factor);
     if ~isempty(geometry),metadata.image_geometry_source=geometry.Source;end

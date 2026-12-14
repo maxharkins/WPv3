@@ -1,0 +1,2 @@
+from pathlib import Path
+p=Path('stage-service/matlab-tests/testAblationRunIndicators.m');s=p.read_text(encoding='utf-8');s=s.replace("    exportapp(win,fullfile(pwd,'build','scan-completed-indicator.png'));", "    c=findobj(win,'Tag','DesignRunCounts');drawnow;\n    fprintf('Counts bounds: %s | parent columns: %s | text: %s\\n',mat2str(c.Position),strjoin(string(c.Parent.ColumnWidth),','),c.Text);\n    exportapp(win,fullfile(pwd,'build','scan-completed-indicator.png'));",1);p.write_bytes(s.encode('utf-8'))

@@ -57,7 +57,7 @@ reload();
         part = queue.Objects{object.Value};
         currentTile = part.Tiles(tile.Value);
         contour = isfield(part,'BlankBetweenSegments') && part.BlankBetweenSegments;
-        paths = wpChannelLayerPaths(currentTile,layer.Value,contour);
+        [paths,~,~,~,~,exposure] = wpChannelLayerPaths(currentTile,layer.Value,contour);
         isCurrent = design.PlanIsCurrent && isequaln(queue,design.hScanPlan);
         if isCurrent
             status.Text = ['Prepared plan · ' design.RunStatus{object.Value}];
@@ -73,6 +73,10 @@ reload();
             'Beam waist: %.6g µm\nBeam overlap: %.6g %%'],part.Description, ...
             cfg.ScanSpeed_mm_s,.5/cfg.ScanSpeed_mm_s,cfg.Power_pct,cfg.XYResolution_um,cfg.ZStep_um, ...
             cfg.TileOverlap_um,cfg.FOV_um,cfg.Zoom,cfg.BeamWaist_um,cfg.BeamOverlap*100)));
+        if isfield(part,'SlicerStatistics')&&isfield(part.SlicerStatistics,'unique_strokes')
+            config.Value=[config.Value;{'';sprintf('Total stroke executions: %.0f',part.Strokes); ...
+                sprintf('Source stroke geometries: %.0f',part.SlicerStatistics.unique_strokes)}];
+        end
         cla(ax,'reset');
         hold(ax,'on');
         d = cfg.FOV_um/2;
@@ -80,7 +84,18 @@ reload();
         pieces = cellfun(@(xy)[xy;NaN NaN],paths,'UniformOutput',false);
         points = vertcat(pieces{:});
         if ~isempty(points)
-            plot(ax,points(:,1),points(:,2),'Color',[0 .43 .7]);
+            if isempty(exposure)
+                plot(ax,points(:,1),points(:,2),'Color',[0 .43 .7]);
+            else
+                scan=cell(size(paths));travel=scan;
+                for k=1:numel(paths)
+                    scan{k}=edgeLines(paths{k},exposure{k});
+                    travel{k}=edgeLines(paths{k},~exposure{k});
+                end
+                scan=vertcat(scan{:});travel=vertcat(travel{:});
+                plot(ax,scan(:,1),scan(:,2),'Color',[0 .43 .7]);
+                plot(ax,travel(:,1),travel(:,2),'--','Color',[.5 .5 .5]);
+            end
             starts = cell2mat(cellfun(@(xy)xy(1,:),paths(:),'UniformOutput',false));
             ends = cell2mat(cellfun(@(xy)xy(end,:),paths(:),'UniformOutput',false));
             scatter(ax,starts(:,1),starts(:,2),18,[0 .55 .3],'filled');
@@ -88,7 +103,14 @@ reload();
         end
         axis(ax,'equal');
         xlim(ax,[-d d]*1.05); ylim(ax,[-d d]*1.05);
-        title(ax,'Tile-local strokes · green start · orange end');
+        title(ax,'Blue scan · dashed fast travel · green start · orange end');
         xlabel(ax,'X (µm)'); ylabel(ax,'Y (µm)');
     end
+end
+
+function points=edgeLines(path,mask)
+    starts=path(1:end-1,:);ends=path(2:end,:);
+    starts=starts(mask,:);ends=ends(mask,:);
+    points=[reshape([starts(:,1) ends(:,1) nan(sum(mask),1)].',[],1) ...
+        reshape([starts(:,2) ends(:,2) nan(sum(mask),1)].',[],1)];
 end

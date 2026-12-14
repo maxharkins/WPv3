@@ -16,7 +16,7 @@ function plan = wpBuildChannelPlan(a,b,cfg)
     delta=b(1:2)-a(1:2); L=norm(delta);
     if L<1, error('WPChannel:Length','Select two different XY positions at least 1 um apart.'); end
     u=delta/L; n=[-u(2),u(1)]; k=(b(3)-a(3))/L; r=cfg.Diameter_um/2;
-    fov=min(cfg.FOV_um,1000); span=fov-2*r-10;
+    fov=cfg.FOV_um; span=fov-2*r-10;
     if span<=0, error('WPChannel:FOV','Diameter must be at least 10 um smaller than the calibrated FOV.'); end
     step=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
     if isfield(cfg,'XYResolution_um'),step=cfg.XYResolution_um;end
@@ -86,6 +86,7 @@ function plan = wpBuildChannelPlan(a,b,cfg)
         'Length_um',norm(b-a),'Segments',total,'ExposedLength_um',lengthUm, ...
         'Sampling_um',step,'Strokes',sum(arrayfun(@(tile)numel(tile.Z),tiles)), ...
         'Description','Filled circular 3-D cylinder with perpendicular end caps and tiled raster layers');
+    plan=wpEnableContinuousPlan(plan);
 end
 
 function seg=longitudinalSlice(offset,dz,slope,radius,lengthUm,edges,center,u,n)

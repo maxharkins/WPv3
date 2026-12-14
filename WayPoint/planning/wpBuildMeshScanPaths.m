@@ -23,6 +23,7 @@ function obj = wpBuildMeshScanPaths(obj, app)
     for zIdx=1:numel(layers)
         layerSegments{zIdx}=contoursToScanSegments(layers(zIdx).contours,rasterSpacing_um);
     end
+    ablationFOV=wpAblationFOV(microns2zoom(min(app.Settings.FOVSize_um)));
     overlap=0;
     if (isstruct(app) && isfield(app,'Tile_Overlap_Edit_Field')) || ...
             (isobject(app) && isprop(app,'Tile_Overlap_Edit_Field'))
@@ -52,7 +53,7 @@ function obj = wpBuildMeshScanPaths(obj, app)
                 startXY=pos(1:2)-app.hMask.Position(1:2);
             end
         end
-        [localCenters,coverage]=wpPlanMeshStageCoverage(vertcat(zeros(0,4),layerSegments{:}),app.Settings.FOVSize_um,overlap,startXY);
+        [localCenters,coverage]=wpPlanMeshStageCoverage(vertcat(zeros(0,4),layerSegments{:}),ablationFOV,overlap,startXY);
         fprintf('Adaptive ablation: %d fields, %.1f um stage travel, uncovered stroke length %.3g um\n', ...
             coverage.tileCount,coverage.routeLength_um,coverage.uncoveredLength_um);
     end
@@ -71,7 +72,7 @@ function obj = wpBuildMeshScanPaths(obj, app)
         if isempty(localCenters)
             tilePaths=cell(0,1);
         else
-            tilePaths = wpTileMeshRasterSegments(segs, localCenters, app.Settings.FOVSize_um,layout,policy,overlap);
+            tilePaths = wpTileMeshRasterSegments(segs, localCenters, ablationFOV,layout,policy,overlap);
         end
         for t = 1:numTiles
             scanPaths{t}{zIdx} = tilePaths{t};

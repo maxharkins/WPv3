@@ -1,9 +1,8 @@
-function [stats, model] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, varargin)
+function [stats, model, context] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, varargin)
 %PLAYPREEXISTINGPATHSISTYLE SI-style arbitrary path playback (galvo-galvo).
 %
-% Uses ScanImage mroi classes (GalvoGalvo + StimulusField) to generate AO
-% using the same arbitrary-stimulus mechanism ScanImage uses, then plays
-% the generated AO through NI-DAQ.
+% Direct calibrated AO for unoptimized XY/software beam playback. Synchronized
+% beam and optimized waveforms retain the ScanImage mroi stimulus pipeline.
 %
 % Required:
 %   hX,hY   : galvo handles (dabs.resources.devices.LinearScanner)
@@ -31,9 +30,11 @@ function [stats, model] = playPreexistingPathSIStyle(hX, hY, x_um, y_um, PDT_s, 
 %   'PrepareOnly'          (false) return AO samples and timing without creating a DAQ task
 %   'PreparedWaveform'     ([]) use AO samples returned by PrepareOnly
 %   'OptimizeAO'           (false) run scanner-set AO optimizer on XY
+%   'FastPreparation'      (true) direct calibrated conversion when supported
 %   'ParkWhenDone'         (false) park galvos at end
 
 setupClock=tic;
+context=[];
 lastMark=0;
 setupTiming=struct('operation',{},'seconds',{},'ended_s',{});
 p = inputParser;
@@ -42,6 +43,7 @@ p.addParameter('Dot_um', 0.80, @(x) isnumeric(x) && isscalar(x) && x > 0);
 p.addParameter('OverlapFraction', 0.50, @(x) isnumeric(x) && isscalar(x) && isfinite(x) && x >= 0 && x < 1);
 p.addParameter('RasterSpacing_um', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && x > 0));
 p.addParameter('ScanSpeed_mm_s', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0));
+p.addParameter('EdgeSpeeds_mm_s', [], @isnumeric);
 p.addParameter('Model', [], @(x) true);
 p.addParameter('LeadIn_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
 p.addParameter('TailOut_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
@@ -56,6 +58,7 @@ p.addParameter('AllowUnsyncedBeam', true, @(x) islogical(x) || ismember(x, [0 1]
 p.addParameter('PrepositionSoftwareBeam', false, @(x) isscalar(x) && (islogical(x) || ismember(x, [0 1])));
 p.addParameter('BeforeExposure', @()[], @(x) isa(x,'function_handle'));
 p.addParameter('OptimizeAO', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('FastPreparation', true, @islogical);
 p.addParameter('ParkWhenDone', false, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('PrepareOnly', false, @islogical);
 p.addParameter('PreparedWaveform', [], @(x) isempty(x) || isstruct(x));
@@ -71,6 +74,11 @@ if isempty(waveform)
 end
 if p.Results.PrepareOnly
     stats = waveform;
+    if nargout>2
+        context=p.Results;context.Model=model;
+        context.ValidatedFieldLimit_um=zoom2microns(1);
+        context.Prepare=@localPrepareWaveform;
+    end
     return;
 end
 stats = waveform.stats;
@@ -201,7 +209,7 @@ mark('galvo_before_exposure_callback');
 beamEnable_s=0;
 if strcmp(beamMode, 'software_fallback')
     beamEnableStarted=tic;
-    try, bh.setPowerFraction(pf); catch, end %#ok<TRYNC>
+    bh.setPowerFraction(pf);
     beamEnable_s=toc(beamEnableStarted);
 end
 
@@ -255,13 +263,18 @@ stats.driverProfileStatus = driverProfileStatus;
 end
 
 function [waveform,model] = localPrepareWaveform(hX,hY,x_um,y_um,PDT_s,opts)
-assert(exist('scanimage.mroi.scannerset.GalvoGalvo', 'class') == 8, ...
-    'ScanImage mroi classes are not on the MATLAB path.');
+preparationClock=tic;
 assert(isvector(x_um) && isvector(y_um) && numel(x_um) == numel(y_um), ...
     'x_um and y_um must be same-length vectors.');
 assert(numel(x_um) >= 2, 'Path must contain at least two points.');
 assert(all(isfinite(x_um)) && all(isfinite(y_um)), 'x_um/y_um must be finite.');
-assert(all(abs(x_um) <= 500 & abs(y_um) <= 500), 'Coordinates must lie within +/-500 um.');
+if isfield(opts,'ValidatedFieldLimit_um')
+    half=opts.ValidatedFieldLimit_um/2;
+    assert(all(abs(x_um)<=half+1e-8)&&all(abs(y_um)<=half+1e-8), ...
+        'WPOptics:GalvoField','Coordinates exceed the objective field of view.');
+else
+    wpValidateGalvoCoordinates(x_um,y_um);
+end
 assert(isnumeric(PDT_s) && isscalar(PDT_s) && PDT_s > 0, 'PDT_s must be > 0.');
 
 beamWaist_um = opts.Dot_um;
@@ -278,15 +291,9 @@ end
 model = opts.Model;
 
 % --- Uniform arc-length sample positions at pixel centers (SI-like sampling) ---
-x = x_um(:);
-y = y_um(:);
-dxy = hypot(diff(x), diff(y));
-keep = [true; dxy > 0];
-x = x(keep);
-y = y(keep);
-assert(numel(x) >= 2, 'Path must contain at least two unique points.');
-
-s = [0; cumsum(hypot(diff(x), diff(y)))];
+samplingClock=tic;
+[points,s]=wpPathArcLength([x_um(:) y_um(:)]);
+x=points(:,1);y=points(:,2);
 L = s(end);
 assert(L > 0, 'Zero-length path.');
 
@@ -315,17 +322,41 @@ allowUnsyncedBeam = logical(opts.AllowUnsyncedBeam);
 doOptimizeAO = logical(opts.OptimizeAO);
 
 
-sExpose = ((0:nExpose-1)' + 0.5) * spacing_um_eff;
-xyExpose_um = interp1(s, [x y], sExpose, 'linear');
-xExpose_um = xyExpose_um(:,1);
-yExpose_um = xyExpose_um(:,2);
+if ~isempty(opts.EdgeSpeeds_mm_s)
+    [xyExpose_um,Fs]=wpSampleVariableSpeedPath([x_um(:) y_um(:)],opts.EdgeSpeeds_mm_s,spacing_um_target);
+    nExpose=size(xyExpose_um,1);PDT_s=1/Fs;
+    nLead=round(lead_s*Fs);nTail=round(tail_s*Fs);
+    xExpose_um=xyExpose_um(:,1);yExpose_um=xyExpose_um(:,2);
+else
+    sExpose = ((0:nExpose-1)' + 0.5) * spacing_um_eff;
+    xyExpose_um = interp1(s, [x y], sExpose, 'linear');
+    xExpose_um = xyExpose_um(:,1);yExpose_um = xyExpose_um(:,2);
+end
 
 % um -> deg (reference path for scannerset)
+samplingSeconds=toc(samplingClock);conversionClock=tic;
 [xExpose_deg, yExpose_deg, model] = micronsToDegrees(xExpose_um, yExpose_um, model);
 xExpose_deg = xExpose_deg(:);
 yExpose_deg = yExpose_deg(:);
 
 % --- Build SI mroi scanner set (same mechanism as arbitrary stimulus generation) ---
+synced=useBeam&&isprop(bh,'hAOControl')&&~isempty(bh.hAOControl)&& ...
+    strcmp(bh.hAOControl.deviceName,hX.hAOControl.deviceName);
+direct=opts.FastPreparation&&~doOptimizeAO&&~synced;
+if direct
+    % The existing stimulus samples are already on the output clock. The
+    % identity scanner transform needs neither another interpolation nor mroi
+    % object construction. Preserve the SI stimulus's single-precision cast.
+    Vx=double(hX.position2Volts(single(xExpose_deg)));
+    Vy=double(hY.position2Volts(single(yExpose_deg)));
+    beamMode='none';
+    if useBeam
+        assert(allowUnsyncedBeam,'WPScan:BeamTiming','Beam and XY use different AO devices.');
+        beamMode='software_fallback';
+    end
+else
+assert(exist('scanimage.mroi.scannerset.GalvoGalvo', 'class') == 8, ...
+    'ScanImage mroi classes are not on the MATLAB path.');
 gx = scanimage.mroi.scanners.Galvo(hX);
 gy = scanimage.mroi.scanners.Galvo(hY);
 gx.sampleRateHz = Fs;
@@ -379,6 +410,8 @@ end
 ao = ss.pathFovToAo(path_FOV);
 Vx = double(ao.G(:,1));
 Vy = double(ao.G(:,2));
+end
+conversionSeconds=toc(conversionClock);
 
 if doOptimizeAO
     aoG_opt = ss.optimizeAO('G', [Vx Vy], [], Fs);
@@ -466,12 +499,20 @@ stats = struct( ...
     'beamMode', beamMode, ...
     'turnBlanking', logical(doTurnBlank), ...
     'turnBlankPadSamples', turnPadSamples);
+if ~isempty(opts.EdgeSpeeds_mm_s)
+    stats.EdgeSpeeds_mm_s=opts.EdgeSpeeds_mm_s;
+    stats.ScanSpeed_mm_s=min(opts.EdgeSpeeds_mm_s);
+    stats.ConnectorSpeed_mm_s=max(opts.EdgeSpeeds_mm_s);
+    stats.DTI500nm_ms=.5/stats.ScanSpeed_mm_s;
+end
 positioningVao=[];
 if strcmp(beamMode,'software_fallback')&&opts.PrepositionSoftwareBeam
     positioningVao=repmat(Vao(1,:),max(2,ceil(.002*Fs)),1);
 end
 waveform = struct('Vao',Vao,'positioningVao',positioningVao,'stats',stats, ...
     'device',hAOx.deviceName,'channels',channels);
+waveform.stats.preparationTiming=struct('Sampling_s',samplingSeconds, ...
+    'Conversion_s',conversionSeconds,'Total_s',toc(preparationClock),'Direct',direct);
 end
 
 function [xx, yy] = localStimPath(tt, x, y, Fs)

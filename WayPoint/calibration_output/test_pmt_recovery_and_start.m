@@ -1,0 +1,18 @@
+cd(fileparts(fileparts(mfilename('fullpath'))));addpath(genpath(pwd));addpath(fullfile(pwd,'build','pmt-recovery-candidate'));
+c=dabs.scientifica.PMTController();si=PmtGuardSIStub(c);app=StageTestApp();app.hSI=si;
+before=app.hStage.Position;c.hSerial.BytesAvailableFcn='';c.commandQueue=repmat({{'A',[]}},1,40);
+report=wpRecoverPmtCommunication(app);assert(report.Healthy&&isempty(c.commandQueue)&&~c.replyPending);
+assert(isequaln(before,app.hStage.Position),'Recovery moved the stage');
+assert(~any(contains(c.hSerial.Sent,'ENABLE 1'))&&~any(contains(c.hSerial.Sent,'ENABLE 0')),'Recovery toggled PMT power');
+delete(app);delete(si);
+win=wpOpenDesignWorkspace([]);scene=getappdata(win,'Scene');scene.addCircle([0 0],40,[0 400]);
+select=getappdata(win,'Select');select(1);slice=findobj(win,'Tag','DesignSlice');slice.ButtonPushedFcn(slice,[]);
+start=findobj(win,'Tag','DesignAblationStart');start.ButtonPushedFcn(start,[]);
+assert(strcmp(start.Text,'Pause')&&strcmp(start.Enable,'on'));
+start.ButtonPushedFcn(start,[]);assert(strcmp(start.Text,'Resume'));
+start.ButtonPushedFcn(start,[]);assert(strcmp(start.Text,'Pause'));
+cancel=findobj(win,'Type','uibutton','Text','Cancel');cancel.ButtonPushedFcn(cancel,[]);
+assert(strcmp(start.Text,'Start')&&strcmp(start.Enable,'on'));
+delete(win);
+fprintf('PASS: PMT recovery uses status queries only and preserves XY; real offline Start/Pause/Resume/Cancel controls work\n');
+close all force;

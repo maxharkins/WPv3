@@ -2,6 +2,12 @@ function testChannelPlanner()
 % Pure geometry and fake hardware only: no TCP, motors, DAQ, or laser access.
     cfg=struct('Diameter_um',20,'BeamWaist_um',2,'ZStep_um',2, ...
         'FOV_um',150,'Dwell_s',1e-5,'Power_pct',10,'TileOverlap',.1,'BeamOverlap',.5);
+    calibrated=cfg;calibrated.FOV_um=1646.3;
+    single=wpBuildChannelPlan([0 0 0],[1100 0 0],calibrated);
+    assert(numel(single.Tiles)==1,'Calibrated field should cover the channel in one tile');
+    calibrated.FOV_um=900;
+    split=wpBuildChannelPlan([0 0 0],[1100 0 0],calibrated);
+    assert(numel(split.Tiles)==2,'Smaller calibrated field should split the channel');
     for b={[8500 -8700 115],[8500 -8700 85],[8500 -9000 100],[8000 -8500 100],[8010 -9000 100]}
         p=wpBuildChannelPlan([8000 -9000 100],b{1},cfg);
         assert(p.Segments>0);
@@ -80,6 +86,14 @@ function testChannelPlanner()
     assert(task.configured==1&&task.starts==4&&isequal(task.counts,[2 8 2 12])&&beam.power==0);
     runTask.close();
     assert(task.closed&&hx.reserved&&hy.reserved);
+    rejectedTask=ChannelDaqTestResource;rejectedBeam=ChannelDaqTestResource;rejectedBeam.FailPositivePower=true;
+    rejectedRun=WPChannelDaqTask(hx,hy,waveform,@()rejectedTask);
+    try
+        playPreexistingPathSIStyle(hx,hy,[],[],.001,'BeamHandle',rejectedBeam,'PowerFrac',.5, ...
+            'PreparedWaveform',waveform,'RunTask',rejectedRun);
+        error('Test:Missing','Beam enable failure was swallowed');
+    catch ME,assert(strcmp(ME.identifier,'Test:BeamEnable'));end
+    rejectedRun.close();assert(rejectedTask.starts==1&&rejectedBeam.power==0,'Exposure started after beam-enable failure');
     exposures=0;cancel=false;failed=true;
     try wpExecuteChannelPlan(p,ops,@()cancel,@(~)[]); error('Test:Expected','Missing exposure error');
     catch ME,assert(strcmp(ME.identifier,'Test:Exposure'));end

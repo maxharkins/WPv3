@@ -76,6 +76,11 @@ classdef WPDesignScene < handle
             o=self.object('mesh',name);o.Points=v;o.Faces=f;
             self.Objects{end+1}=o;index=numel(self.Objects);self.touch();
         end
+        function setMeshFill(self,index,fill)
+            validateattributes(fill,{'logical'},{'scalar'});
+            if ~strcmp(self.Objects{index}.Kind,'mesh'),error('WPDesign:Style','Select a mesh.');end
+            self.Objects{index}.FillEnabled=fill;self.touch();
+        end
         function transform(self,index,translation,scale,angle)
             validateattributes(translation,{'numeric'},{'size',[1 3],'finite','real'});
             validateattributes(scale,{'numeric'},{'size',[1 3],'finite','positive'});
@@ -234,6 +239,8 @@ classdef WPDesignScene < handle
                     tmp.setCircleStyle(numel(tmp.Objects),fill,stroke,width);
                 elseif strcmp(o.Kind,'polygon')&&isfield(o,'FillEnabled')
                     tmp.setPolygonFill(numel(tmp.Objects),o.FillEnabled);
+                elseif strcmp(o.Kind,'mesh')&&isfield(o,'FillEnabled')
+                    tmp.setMeshFill(numel(tmp.Objects),o.FillEnabled);
                 end
             end
             for k=1:numel(value.Tiles)

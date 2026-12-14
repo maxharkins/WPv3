@@ -227,7 +227,7 @@ classdef Stacks < handle & matlab.mixin.SetGet
             % Lazily build PowerBoxes
             obj = obj.PopulatePowerBoxes(app);
         
-            stageSize_um          = zoom2microns(app.Zoom_Factor_Spinner.Value);
+            stageSize_um          = wpAblationFOV(microns2zoom(min(app.Settings.FOVSize_um)));
             beamWaistDiameter_um = app.Settings.BeamWaistDiameter_um;
         
             numTiles = numel(obj.PowerBoxes);
@@ -764,7 +764,7 @@ classdef Stacks < handle & matlab.mixin.SetGet
                 return;
             end
 
-            fovSize = app.Settings.FOVSize_um;
+            fovSize = wpAblationFOV(microns2zoom(min(app.Settings.FOVSize_um)));
             tileOverlap = app.Tile_Overlap_Edit_Field.Value;
             tileSpacing = fovSize - 2 * tileOverlap;
             if any(tileSpacing <= 0)
@@ -857,7 +857,7 @@ classdef Stacks < handle & matlab.mixin.SetGet
         function obj = PopulatePowerBoxes(obj, app)
             stagePath   = obj.StagePath(:,1:2);
             nodes       = app.hMask.hNodes.TransformedPoints;
-            tileSize    = app.Settings.FOVSize_um;
+            tileSize    = wpAblationFOV(microns2zoom(min(app.Settings.FOVSize_um)));
             resXY       = app.Settings.QuantFactorXY_um;
             powers      = app.Settings.Power_pct;
         

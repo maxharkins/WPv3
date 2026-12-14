@@ -6,7 +6,7 @@ function wpLoadStageTransport()
     source=fullfile(root,'stage-service','StageTransport.cs');
     folder=fullfile(root,'stage-service','build');
     if ~isfolder(folder),mkdir(folder);end
-    assembly=fullfile(folder,'WayPoint.StageTransport.dll');
+    assembly=fullfile(folder,'WayPoint.StageTransportV2.dll');
     input=dir(source);output=dir(assembly);
     if isempty(output)||output.datenum<input.datenum
         compiler=fullfile(getenv('WINDIR'),'Microsoft.NET','Framework64','v4.0.30319','csc.exe');

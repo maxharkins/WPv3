@@ -13,6 +13,8 @@ function plan=wpBuildDesignScenePlan(scene,cfg,indices)
             channelCfg.Diameter_um=object.Diameter;
             objectPlan=wpBuildChannelPlan(object.Points(1,:),object.Points(2,:),channelCfg);
             objectPlan.DesignObject=object;
+        elseif strcmp(object.Kind,'mesh')&&isfield(object,'FillEnabled')&&object.FillEnabled
+            objectPlan=wpBuildDesignMeshPlan(scene,index,cfg);
         else
             objectPlan=wpBuildDesignContourPlan(scene,index,cfg);
         end
@@ -27,7 +29,7 @@ function plan=wpBuildDesignScenePlan(scene,cfg,indices)
     for i=1:numel(objectPlans)
         part=objectPlans{i};
         tiles=part.Tiles(:);
-        if ~isfield(tiles,'StrokePaths')
+        if ~isfield(tiles,'StrokePaths')&&~isfield(tiles,'LayerFiles')
             for t=1:numel(tiles)
                 for z=1:numel(tiles(t).Z)
                     [paths,counts]=wpChannelLayerPaths(tiles(t),z,false);
@@ -43,6 +45,13 @@ function plan=wpBuildDesignScenePlan(scene,cfg,indices)
     plan.A=min(bounds,[],1);
     plan.B=max(bounds,[],1);
     plan.Config=cfg;
+    fields={};
+    for i=1:numel(tileGroups),fields=union(fields,fieldnames(tileGroups{i}));end
+    for i=1:numel(tileGroups)
+        tiles=tileGroups{i};missing=setdiff(fields,fieldnames(tiles));
+        for k=1:numel(missing),[tiles.(missing{k})]=deal([]);end
+        tileGroups{i}=orderfields(tiles,fields);
+    end
     plan.Tiles=vertcat(tileGroups{:});
     plan.Segments=sum(cellfun(@(p)p.Segments,objectPlans));
     plan.Length_um=sum(cellfun(@(p)p.Length_um,objectPlans));
@@ -50,6 +59,7 @@ function plan=wpBuildDesignScenePlan(scene,cfg,indices)
     plan.Strokes=sum(cellfun(@(p)p.Strokes,objectPlans));
     plan.BlankBetweenSegments=true;
     plan.Description='Design scene exposure in object order';
+    plan=wpEnableContinuousPlan(plan);
     plan=rmfield(plan,'DesignObject');
     plan.DesignObjects=cellfun(@(p)p.DesignObject,objectPlans,'UniformOutput',false);
 end

@@ -12,7 +12,7 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
     spacing=cfg.BeamWaist_um*(1-cfg.BeamOverlap);
     if isfield(cfg,'XYResolution_um'),spacing=cfg.XYResolution_um;end
     validateattributes(spacing,{'numeric'},{'scalar','real','finite','positive'});
-    span=min(cfg.FOV_um,1000)-10;
+    span=cfg.FOV_um-10;
     if span<=0,error('WPDesign:FOV','Calibrated FOV must exceed 10 um.');end
     if ~isfield(cfg,'TileOverlap_um'),cfg.TileOverlap_um=0;end
     validateattributes(cfg.TileOverlap_um,{'numeric'},{'scalar','real','finite','>=',0,'<',span});
@@ -35,7 +35,7 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
         if styledCircle,areaSegments=wpDesignCircleAreaSegments(o,cfg);end
     elseif polygonFill
         rasterFill=true;
-        areaSegments=polygonRasterSegments(o.Polygon,spacing);
+        areaSegments=wpPolygonRasterSegments(o.Polygon,spacing);
         checkRasterTurns=~isConvexPolygon(o.Polygon);
     end
     % A vertical extrusion has the same XY exposure on every plane.
@@ -105,8 +105,9 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
     end
     if repeatedSection
         total=total*numel(zs);lengthUm=lengthUm*numel(zs);strokes=strokes*numel(zs);
-        if total>1e6,error('WPDesign:Size','Contour plan exceeds one million strokes.');end
         for ti=1:numel(tiles)
+            if isfield(tiles,'StrokeSpeeds'),tiles(ti).StrokeSpeeds=repmat(tiles(ti).StrokeSpeeds,size(zs));end
+            if isfield(tiles,'StrokeExposureEdges'),tiles(ti).StrokeExposureEdges=repmat(tiles(ti).StrokeExposureEdges,size(zs));end
             tiles(ti).Z=zs;
             tiles(ti).Segments=repmat(tiles(ti).Segments,size(zs));
             tiles(ti).StrokePaths=repmat(tiles(ti).StrokePaths,size(zs));
@@ -119,11 +120,15 @@ function plan=wpBuildDesignContourPlan(scene,index,cfg)
         'DesignObject',scene.Objects{index});
     if polygonFill
         plan.Description='Filled polygon with raster turns clipped to the polygon';
+        if isfield(cfg,'ContinuousFill')&&cfg.ContinuousFill
+            plan.Description='Continuous filled polygon; beam-on connectors at 1000 mm/s';
+        end
     elseif rasterFill
         plan.Description='Filled circle with serpentine raster per tile and Z plane';
     elseif styledCircle
         plan.Description='Circle stroke area; blanked between concentric passes';
     end
+    plan=wpEnableContinuousPlan(plan);
 end
 
 function convex=isConvexPolygon(polygon)
@@ -134,24 +139,4 @@ function convex=isConvexPolygon(polygon)
     next=edges([2:end 1],:);
     turns=edges(:,1).*next(:,2)-edges(:,2).*next(:,1);
     convex=all(turns>=0)||all(turns<=0);
-end
-
-function segments=polygonRasterSegments(polygon,spacing)
-    pieces=regions(polygon);
-    rows={};
-    for i=1:numel(pieces)
-        piece=pieces(i);
-        [x,y]=boundingbox(piece);
-        n=max(1,ceil(diff(y)/spacing));
-        if numel(rows)+n>1e6,error('WPDesign:Size','Polygon fill exceeds one million raster rows.');end
-        margin=max(1,spacing);
-        for scanY=y(1)+((1:n)-.5)*(diff(y)/n)
-            inside=intersect(piece,[x(1)-margin scanY;x(2)+margin scanY]);
-            if size(inside,1)<2,continue;end
-            a=inside(1:end-1,:);b=inside(2:end,:);
-            keep=abs(a(:,1)-b(:,1))>1e-8;
-            rows{end+1,1}=[a(keep,:) b(keep,:)]; %#ok<AGROW>
-        end
-    end
-    segments=vertcat(zeros(0,4),rows{:});
 end

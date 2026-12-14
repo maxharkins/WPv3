@@ -1,8 +1,9 @@
-function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
+function win=wpOpenDesignWorkspace(app,closeAppWithWindow,initialDirty)
 % Nonmodal spatial editor with explicit reference-image acquisition actions.
 % wpOpenDesignWorkspace([]) opens a hardware-free editor for testing.
     if nargin<1,app=[];end
     if nargin<2,closeAppWithWindow=false;end
+    if nargin<3,initialDirty=false;end
     hosted = ~isempty(app);
     connected = hosted && ~(isobject(app) && isprop(app,'Debug') && app.Debug);
     if hosted && isobject(app) && isprop(app,'hDesign')
@@ -25,15 +26,17 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
     inspector = [];
     if hosted
         % The legacy readers used by capture tools still see the same handles.
+        setappdata(win,'WPApp',app);
         setappdata(app.UIFigure,'WPDesignWorkspace',win);
         setappdata(app.UIFigure,'WPDesignScene',scene);
         parentListener=addlistener(app.UIFigure,'ObjectBeingDestroyed',@(~,~)delete(win));
         setappdata(win,'ParentListener',parentListener);
     end
-    selected=0;mode='Select';pending=[];drag=[];undoStack={};redoStack={};dirty=false;show3D=false;
+    selected=0;mode='Select';pending=[];drag=[];undoStack={};redoStack={};dirty=logical(initialDirty);show3D=false;
     lastRevision=scene.Revision;rendering=false;
     mosaicSelected=false;mosaicRegion=[];stageXY=[NaN NaN];stageTimer=[];stageMarker=[];stageOutline=[];
     mosaicValues=[scene.ViewZ scene.ViewZ 1.3 15 0 5]; % Z min/max, zoom, overlap µm, power %, Z step
+    stageMarkerFOV=[NaN NaN]; % Refreshed by render, never by the polling timer.
     objectSelection=[];
     stackEnabled=false;
     if connected
@@ -133,6 +136,12 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
     uimenu(menu,'Text','Import…','MenuSelectedFcn',@(~,~)safe(@importObject));
     uimenu(menu,'Text','Open…','MenuSelectedFcn',@(~,~)safe(@loadScene));
     uimenu(menu,'Text','Save…','MenuSelectedFcn',@(~,~)safe(@saveScene));
+    uimenu(menu,'Text','Save Scanpath…','Separator','on','Tag','DesignSaveScanpath', ...
+        'MenuSelectedFcn',@(~,~)safe(ablation.SaveScanpath));
+    uimenu(menu,'Text','Import Scanpath…','Tag','DesignImportScanpath', ...
+        'MenuSelectedFcn',@(~,~)safe(ablation.ImportScanpath));
+    uimenu(menu,'Text','Move Scanpath…','Tag','DesignMoveScanpath', ...
+        'MenuSelectedFcn',@(~,~)safe(ablation.MoveScanpath));
     menu=uimenu(win,'Text','Edit');
     uimenu(menu,'Text','Undo','MenuSelectedFcn',@(~,~)safe(@undo));
     uimenu(menu,'Text','Redo','MenuSelectedFcn',@(~,~)safe(@redo));
@@ -168,6 +177,7 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
     if connected,setappdata(app.UIFigure,'WPDesignRefresh',@render);end
     % Testable public handles: no application/hardware callbacks hidden in tests.
     setappdata(win,'DesignController',design);
+    setappdata(win,'ImportSTL',@importSTL);
     setappdata(win,'Scene',scene);setappdata(win,'Refresh',@render);setappdata(win,'Select',@selectIndex);
     setappdata(win,'SetMosaicRegion',@setMosaicRegion);
     setappdata(win,'SetMosaicSettings',@setMosaicSettings);
@@ -452,6 +462,7 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
     function render()
         if ~isgraphics(win)||rendering,return;end
         rendering=true;renderGuard=onCleanup(@finishRender);
+        stageMarkerFOV=wpImagingFOV(mosaicValues(3));
         callers=dbstack(1);
         details=struct('mode',mode,'viewZ',scene.ViewZ,'objects',numel(scene.Objects), ...
             'tiles',numel(scene.Tiles),'show3D',show3D);
@@ -706,16 +717,13 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
         slider.Limits=[min(lo(3)-pad(3),scene.ViewZ-1) max(hi(3)+pad(3),scene.ViewZ+1)];slider.Value=scene.ViewZ;
     end
     function importObject()
-        [file,folder]=uigetfile({'*.stl;*.svg;*.png;*.tif;*.tiff;*.jpg;*.jpeg','Geometry or image'});
+        [file,folder]=uigetfile({'*.stl;*.svg;*.png;*.tif;*.tiff;*.jpg;*.jpeg','Geometry or image'}, ...
+            'Select import file',fullfile(wpDefaultImportDir(), '*.*'));
         if isequal(file,0),return;end
         path=fullfile(folder,file);[~,~,ext]=fileparts(path);
         switch lower(ext)
             case '.stl'
-                meshData=parseSTLFile(path);
-                answer=inputdlg({'Microns per STL unit'},'STL units',1,{'1'});if isempty(answer),return;end
-                factor=str2double(answer{1});validateattributes(factor,{'numeric'},{'scalar','finite','positive'});
-                v=meshData.xyz*factor;v=v-(min(v,[],1)+max(v,[],1))/2+[mean(ax.XLim) mean(ax.YLim) scene.ViewZ];
-                checkpoint();selected=scene.addMesh(v,meshData.faces,file);
+                if ~importSTL(path),return;end
             case '.svg'
                 outlines=wpReadDesignSVG(path);
                 answer=inputdlg({'Width (µm)','Extrusion (µm)'},'SVG size',1,{'100','30'});if isempty(answer),return;end
@@ -734,6 +742,21 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
                 checkpoint();scene.addTile(data,values(2:4).',[values(1) values(1)*size(data,1)/size(data,2)],path);
         end
         dirty=true;render();fitView();
+    end
+    function accepted=importSTL(path)
+        accepted=false;if ablation.Running(),return;end
+        [~,name,ext]=fileparts(path);
+        try
+            meshData=applyScaleRotateAndCenter(parseSTLFile(path));
+        catch ME
+            if strcmp(ME.identifier,'WPImport:Cancelled'),return;end
+            rethrow(ME);
+        end
+        [v,fill,accepted]=wpDesignMeshDialog(meshData.xyz,meshData.faces,[name ext], ...
+            [mean(ax.XLim) mean(ax.YLim)],scene.ViewZ,true);
+        if ~accepted,return;end
+        checkpoint();selected=scene.addMesh(v,meshData.faces,[name ext]);
+        scene.setMeshFill(selected,fill);objectSelection=selected;dirty=true;
     end
     function saveScene()
         [file,folder]=uiputfile('*.mat','Save scene','scene.mat');if isequal(file,0),return;end
@@ -847,14 +870,15 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
     end
     function updateStageMarker()
         if ~isgraphics(win)||~isgraphics(stageMarker)||~isgraphics(stageOutline)||~isgraphics(stageLabel),return;end
+        if connected && wpStageDisplayPaused(app),return;end
         fresh=false;
         if connected
-            client=wpGetStageClient(app);fresh=client.isFresh();
-            if fresh,stageXY=client.Latest.reported_xy_um(:).';end
+            client=wpGetStageClient(app);[fresh,state]=client.isFresh();
+            if fresh,stageXY=state.reported_xy_um(:).';end
         end
         if fresh
             stageLabel.Text=sprintf('Stage XY (µm)\n%.1f, %.1f',stageXY);
-            [fx,fy]=wpImagingFOVXY(mosaicValues(3));
+            fx=stageMarkerFOV(1);fy=stageMarkerFOV(2);
             if ~stageFramed&&isempty(scene.Objects)&&isempty(scene.Tiles)&&isempty(mosaicRegion)
                 ax.XLim=stageXY(1)+[-1 1]*fx;ax.YLim=stageXY(2)+[-1 1]*fy;stageFramed=true;
             end
@@ -865,10 +889,10 @@ function win=wpOpenDesignWorkspace(app,closeAppWithWindow)
         end
     end
     function cleanupWorkspace()
+        if ~isempty(stageTimer)&&isvalid(stageTimer),stop(stageTimer);delete(stageTimer);end
         if isgraphics(inspector), delete(inspector); end
         design.hWindow = [];
         ablation.Dispose();
-        if ~isempty(stageTimer)&&isvalid(stageTimer),stop(stageTimer);delete(stageTimer);end
     end
 
     function tf=discardChanges()

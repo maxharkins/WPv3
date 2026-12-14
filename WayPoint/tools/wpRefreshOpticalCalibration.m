@@ -7,14 +7,15 @@ function report=wpRefreshOpticalCalibration(app)
     zoom=[1 1.3 2 4 8 16];
     [fx,fy]=zoom2microns(zoom);[zx,zy]=microns2zoom(fx,fy);
     assert(max(abs(zx-zoom))<1e-9&&max(abs(zy-zoom))<1e-9);
-    assert(abs(zoom2microns(1)-820.10716804)<1e-8);
+    profile=wpObjectiveProfile();
     [angle,~,model]=micronsToDegrees([0 50 100],[0 50 100]);
-    expected=[0 50 100]*(20.0998*.9/820.10716804);
+    expected=[0 50 100]*(20.0998*.9/profile.Coefficient_um);
     assert(max(abs(angle-expected))<1e-6,'Galvo conversion differs from optical calibration.');
     report=struct('Zoom',zoom,'FOV_um',fx,'DegreesAt100um',angle(end), ...
         'Model',model,'ConversionFile',which('zoom2microns'),'AppRefreshed',false);
     if nargin>0&&~isempty(app)
         app.Settings.ZoomFactor=app.Zoom_Factor_Spinner.Value;
+        app.Settings.ObjectiveCalibration=profile;
         app.Settings.FOVSize_um=zoom2microns(app.Settings.ZoomFactor);
         app.hStage=app.hStage.UpdateStagePlot(app);
         refresh=getappdata(app.UIFigure,'WPDesignRefresh');

@@ -1,5 +1,6 @@
 #include "windows_link.hpp"
 #include "simulator.hpp"
+#include "async_diagnostics.hpp"
 #include <chrono>
 #include <csignal>
 #include <fstream>
@@ -53,7 +54,9 @@ public:
 }
 int main(int argc,char**argv) {
     SOCKET listener=INVALID_SOCKET,client=INVALID_SOCKET;
-    std::unique_ptr<wp::Link> link;std::unique_ptr<wp::Core> core;
+    std::unique_ptr<wp::Link> link;
+    std::unique_ptr<wp::AsyncDiagnostics> diagnostics;
+    std::unique_ptr<wp::Core> core;
     auto origin=Clock::now();auto ms=[&]{return std::chrono::duration<double,std::milli>(Clock::now()-origin).count();};
     bool winsock=false;
     try {
@@ -88,10 +91,16 @@ int main(int argc,char**argv) {
         if(bind(listener,reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener,1))throw std::runtime_error("Localhost port unavailable; is the service already running?");
         nonblocking(listener);
         if(simulation)link=std::make_unique<wp::Simulator>();else link=std::make_unique<wp::WindowsLink>(com,baud);
-        std::ofstream log;if(!logPath.empty()){log.open(logPath,std::ios::app);if(!log)throw std::runtime_error("Cannot open log file");}
+        if(!logPath.empty()) {
+            auto log=std::make_shared<std::ofstream>(logPath,std::ios::app);
+            if(!*log)throw std::runtime_error("Cannot open log file");
+            diagnostics=std::make_unique<wp::AsyncDiagnostics>([log](const std::string& s){
+                *log<<s;if(!*log)throw std::runtime_error("Diagnostic log write failed");
+            });
+        }
         Output output;bool overflow=false;
         core=std::make_unique<wp::Core>(*link,options,[&](const std::string& s){
-            if(log.is_open())log<<s; // Buffered diagnostics; no per-message flush.
+            if(diagnostics)diagnostics->enqueue(s);
             if(client!=INVALID_SOCKET){try{output.add(s);}catch(...){overflow=true;}}
         },newSession);
         wp::Framer input('\n',512);

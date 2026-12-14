@@ -56,9 +56,19 @@ stopped. All outbound requests share one native FIFO and increasing ID allocator
 Closing a client releases its worker/socket before its MATLAB timers.
 
 The first stage connection builds `StageTransport.cs` into
-`build/WayPoint.StageTransport.dll` with the Windows .NET Framework C# compiler,
+`build/WayPoint.StageTransportV2.dll` with the Windows .NET Framework C# compiler,
 then loads it with `NET.addAssembly`. No extra MATLAB toolbox or package is
-required. Restart MATLAB after updating an already-loaded transport assembly.
+required. V2 fixes a socket-readiness race: data arriving between `Available`
+and `Poll` must not be interpreted as a peer closing the connection. The test
+suite deterministically checks this timing window and genuine EOF handling.
+V2 has a distinct namespace so it can coexist with an already-loaded V1 DLL.
+While ScanImage and XY are idle, run `wpReconnectStageTransport` to discover
+the current live app (even when a base-workspace `hWP` variable is stale) and reset
+only the stage client and verify the corrected transport is active. No axes
+are commanded and ScanImage is not restarted. Subsequent changes to an
+already-loaded V2 assembly still require restarting MATLAB.
+An explicit live app handle is optional. Missing/deleted ScanImage handles,
+ambiguous apps and active scans produce actionable errors before reconnecting.
 
 From MATLAB, once WP and the service are running:
 
@@ -159,6 +169,15 @@ Mosaic post-slice position checks consume waiting telemetry and fail immediately
 if it is stale. The existing pre-trigger check may refresh telemetry for up to
 two seconds. The completed slice's controller session must still match, and the
 stage must be idle at the planned XY within 2 um.
+
+Diagnostic JSONL writes run on a separate worker with a bounded 256 KiB queue.
+The controller loop never waits for disk writes or for the diagnostic queue
+lock. If storage stalls, diagnostic lines may be dropped; a later log-only
+`diagnostic` record reports `dropped_total`. This does not drop command events
+from the TCP event queue or relax position/heartbeat checks. Slow-disk isolation
+is covered by a deliberately blocked-sink regression in `proscan-tests`.
+Build a candidate without replacing the running executable with
+`./stage-service/build.ps1 -BuildDirectory ./stage-service/build/candidate`.
 
 WP retains MATLAB timers for importing command events, reconnecting and the
 4 Hz display. These timers no longer service network I/O. Display updates changed text and existing

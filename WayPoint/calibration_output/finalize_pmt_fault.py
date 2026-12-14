@@ -1,0 +1,2 @@
+from pathlib import Path
+p=Path('calibration_output/prepare_pmt_fix.py');s=p.read_text(encoding='utf-8');s=s.replace("            obj.errorMsg=detail;\n            obj.writeTrace('COMM FAULT',detail);", "            obj.errorMsg=detail;\n            if ~isempty(obj.hSerial)&&isvalid(obj.hSerial),obj.hSerial.BytesAvailableFcn='';end\n            obj.writeTrace('COMM FAULT',detail);",1);p.write_bytes(s.encode('utf-8'))

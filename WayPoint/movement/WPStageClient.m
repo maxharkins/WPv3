@@ -103,6 +103,14 @@ classdef WPStageClient < handle
         function tf = isConnected(obj)
             tf = ~isempty(obj.Transport) && obj.Transport.Connected;
         end
+        function info = connectionInfo(obj)
+            obj.pump();name='';
+            if ~isempty(obj.Transport)
+                transportType=obj.Transport.GetType();name=char(transportType.FullName);
+            end
+            info=struct('TransportType',name,'Connected',obj.isConnected(), ...
+                'LastFault',obj.LastFault,'ReceiveInterval_ms',obj.LastReceiveInterval_ms);
+        end
         function id = moveAbsolute(obj, xy, settleMs, trace)
             if nargin < 3, settleMs = 100; end
             if nargin < 4, trace = @(~)[]; end
@@ -288,7 +296,7 @@ classdef WPStageClient < handle
             obj.LastConnectAttempt=toc(obj.Clock);
             try
                 wpLoadStageTransport();
-                obj.Transport=WayPoint.StageTransportClient(obj.Host,int32(obj.Port));
+                obj.Transport=WayPointTransportV2.StageTransportClient(obj.Host,int32(obj.Port));
             catch ME
                 obj.drop(ME.message);
             end

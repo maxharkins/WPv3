@@ -28,7 +28,13 @@ function testScanSnapshots()
     assert(strcmp(readable.Scene.Objects.Polygon.Type,'polyshape'));
     assert(isequal(readable.Scene.Objects.Polygon.Vertices_um,scene.Objects{1}.Polygon.Vertices));
     assert(readable.PreparedLayers.stats.Fs_Hz==20000);
+    snapshot.PreparedLayers{1}.Vao=reshape(1:20000,[],2);
     second=wpSaveScanSnapshot(snapshot,'test-scan',folder);
+    large=load(second.mat,'snapshot');
+    assert(isequal(large.snapshot.PreparedLayers{1}.Vao,snapshot.PreparedLayers{1}.Vao));
+    compact=jsondecode(fileread(second.json));
+    assert(compact.PreparedLayers.Vao.Elements==20000);
+    assert(isequal(compact.PreparedLayers.Vao.Size(:),[10000;2]));
     assert(~strcmp(files.mat,second.mat));
     failed=false;
     try,wpSaveScanSnapshot(snapshot,'test-scan',fullfile(folder,'missing'));

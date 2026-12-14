@@ -49,7 +49,9 @@ function Exchange([string]$command) {
         }
     }
     $port.Write("$command`r")
-    $until = $clock.ElapsedMilliseconds + 75
+    $replyBudgetMs=75
+    if ($command -match '^(VER|POS|S|LIMITS)$') { $replyBudgetMs=250 }
+    $until = $clock.ElapsedMilliseconds + $replyBudgetMs
     $reply = [Text.StringBuilder]::new()
     while ($reply.Length -lt 96) {
         $remaining = $until - $clock.ElapsedMilliseconds

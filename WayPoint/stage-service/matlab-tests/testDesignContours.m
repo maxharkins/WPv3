@@ -64,12 +64,14 @@ function testDesignContours()
     source=WPDesignScene;source.addPolygon([0 0;40 0;40 40;0 40],[0 10]);[v,f]=source.mesh(1);
     scene.addMesh(v,f,'Cube');meshPlan=wpBuildDesignContourPlan(scene,6,cfg);
     assert(abs(meshPlan.ExposedLength_um-480)<1e-7);checkSquare(meshPlan,40,40);
-    % Every exposure receives exactly one contour segment, while blanked.
+    % Each field/Z exposes one waveform, including fast beam-on connectors.
     blanked=false;calls=0;stopped=false;fail=false;xy=[];exposedLength=0;
     ops=struct('blank',@blank,'moveXY',@moveXY,'moveZ',@moveZ,'assertXY',@assertXY,'expose',@expose);
     record=wpExecuteChannelPlan(ring,ops,@()stopped,@progress);
     assert(strcmp(record.status,'completed')&&calls==ring.Strokes&&blanked);
-    assert(abs(exposedLength-ring.ExposedLength_um)<1e-8,'Exposed travel crossed a gap or skipped the contour');
+    [joined,~,~,~,speeds]=wpChannelLayerPaths(ring.Tiles,1,true);
+    assert(abs(exposedLength-sum(vecnorm(diff(joined{1}),2,2)))<1e-8);
+    assert(any(speeds{1}==1000),'Separate contours need fast beam-on travel');
     calls=0;fail=true;
     expect(@()wpExecuteChannelPlan(ring,ops,@()false,@(~)[]),'Test:Exposure');assert(blanked);
     fail=false;stopped=true;calls=0;
@@ -82,7 +84,7 @@ function testDesignContours()
     assert(continuous.Strokes==1&&numel(continuous.Tiles)==1,'Circle was chopped into separate scans');
     loop=continuous.Tiles.StrokePaths{1}{1};assert(norm(loop(1,:)-loop(end,:))<1e-7,'Circle loop is open');
     assert(size(loop,1)==97,'Expected one joined 96-edge loop');
-    assert(ring.Strokes==2,'Inner and outer boundaries must stay separate');
+    assert(ring.Strokes==1&&numel(ring.Tiles.StrokePaths{1})==2,'Both source boundaries must share one waveform');
     [chain,~]=wpDesignContourStrokes([1 0 2 0;0 0 1 0;2 0 3 0],Inf);
     assert(numel(chain)==1&&size(chain{1},1)==4,'Open contour was split at an arbitrary start edge');
     batchScene=WPDesignScene;
