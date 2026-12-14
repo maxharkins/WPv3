@@ -119,3 +119,33 @@ for nearest-unvisited routing plus bounded local improvements. It returns
 separately. It can order FOV centers or rectangle midpoints without generating
 galvo scan lines. It does not alter the stage planner's serpentine route.
 See [build instructions and examples](../native/visitorder2d/README.md).
+
+## Cornered rectangle rasters
+
+`getRectangleRasterPath(orderedRects, hatchSpacing, startXY)` expands ordered
+`[centerX centerY width height]` rectangles into a single endpoint-only polyline.
+Horizontal passes alternate direction; vertical turns connect at the left/right
+bounds. Entry corner is selected nearest the preceding endpoint. Rectangle
+order is preserved. All connections, including between disconnected rectangles,
+remain laser on as requested. There is no smoothing, timing, sample resampling,
+or hardware execution here.
+
+```matlab
+tile = plan.Tiles(t);
+rects = tile.RectanglesCenterWH_um{z};
+[~, order] = get2DHamiltonianPath(rects(:,1:2));
+pitch = object.ScanSettings.scan_hatch_spacing_um;
+[pathXY, raster] = getRectangleRasterPath(rects(order,:), pitch, [], ...
+    HatchOriginY=slices.Header.Origin_um(2)-tile.XY(2));
+plot(pathXY(:,1), pathXY(:,2), '-'); axis equal;
+```
+
+`HatchOriginY` defaults to zero and is expressed in the same frame as the
+rectangles. Lines occur at `origin+(k+0.5)*pitch` within half-open Y bounds.
+Using source slice origin minus FOV center keeps the same world-space hatch
+phase across FOVs. Integer subdivisions of the slice XY resolution give
+evenly aligned passes in each pixel row. Other ratios are supported; a thin
+fragment with no lattice line receives one midpoint pass, flagged in
+`raster.MidpointFallback`. `RowCounts` and inclusive `VertexRanges` identify
+each rectangle's raster; `LaserOn` has one true entry per polyline segment.
+Only line endpoints are generated; along-line sampling belongs to playback.

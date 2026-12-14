@@ -17,13 +17,17 @@ if(WP_BUILD_MATLAB)
     set(Matlab_HAS_CPP_API FALSE)
     matlab_add_mex(NAME wpVisitOrder2DNative SRC mex.cpp R2018a)
     target_link_libraries(wpVisitOrder2DNative wpvisit2d)
-    set_target_properties(wpVisitOrder2DNative PROPERTIES
+    matlab_add_mex(NAME wpRectangleRasterNative SRC raster_mex.cpp R2018a)
+    target_link_libraries(wpRectangleRasterNative wpvisit2d)
+    foreach(mex_target wpVisitOrder2DNative wpRectangleRasterNative)
+    set_target_properties(${mex_target} PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../planning/private
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../planning/private)
     foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-        set_target_properties(wpVisitOrder2DNative PROPERTIES
+        set_target_properties(${mex_target} PROPERTIES
             LIBRARY_OUTPUT_DIRECTORY_${config} ${CMAKE_CURRENT_SOURCE_DIR}/../../planning/private
             RUNTIME_OUTPUT_DIRECTORY_${config} ${CMAKE_CURRENT_SOURCE_DIR}/../../planning/private)
+    endforeach()
     endforeach()
 endif()
 include(CTest)
