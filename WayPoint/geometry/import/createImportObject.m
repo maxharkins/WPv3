@@ -1,11 +1,7 @@
 function object = createImportObject(kind, filePath)
     % ------------------------------------------------------------
-    % Use Main designer geometry fields
+    % Create an object using the scene's shared defaults
     % ------------------------------------------------------------
     [~, name, ext] = fileparts(filePath);
-    object = struct('Kind', kind, 'Name', [name ext], ...
-        'Points', [], 'Faces', [], 'Polygon', polyshape(), ...
-        'ZRange', [], 'Diameter', [], 'FillEnabled', false, ...
-        'StrokeEnabled', true, 'StrokeWidth_um', 0, ...
-        'SourcePath', char(filePath));
+    object = WPScene.createObject(kind, [name ext], 'SourcePath', char(filePath));
 end

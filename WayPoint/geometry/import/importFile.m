@@ -40,9 +40,8 @@ function importFile(hWP, filePath)
     if isempty(hWP.hScene)
         hWP.hScene = WPScene();
     end
-    scene = hWP.hScene;
-    scene.hObjects = [scene.hObjects(:); objects(:)];
-    hWP.hScene = scene;
+    indices = hWP.hScene.addObjects(objects);
+    refreshObjectList(hWP, indices(end));
 end
 
 function startDir = resolveDefaultImportDir()

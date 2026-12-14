@@ -4,6 +4,10 @@ function initializeApp(hWP)
     hWP.hSI    = evalin('base', 'hSI');
     hWP.hSICtl = evalin('base', 'hSICtl');
 
+    hWP.Config = getConfig();
+
+    setupObjectControls(hWP);
+
     initializePlotXY(hWP)
     initializePlotZ(hWP)
 
@@ -11,6 +15,34 @@ function initializeApp(hWP)
 
     initializeStage(hWP)
 end
+
+function cfg = getConfig()
+    cfg = [];
+
+    cfg.WorkspaceDir = getWorkspaceDir();
+
+    cfg.CacheDir = fullfile(cfg.WorkspaceDir, 'cache'); 
+    if ~isfolder(cfg.CacheDir)
+        mkdir(cfg.CacheDir);
+    end
+
+    function [wpPath] = getWorkspaceDir()
+        fp = mfilename('fullpath');
+        wpPath = fileparts(fp);
+        while ~isempty(wpPath)
+            [parentPath, folderName] = fileparts(wpPath);
+            if strcmp(folderName, 'WayPoint')
+                break
+            end
+            if strcmp(parentPath, wpPath)
+                wpPath = '';
+                break
+            end
+            wpPath = parentPath;
+        end
+    end
+end
+
 
 function initializePlotXY(obj)
 
@@ -27,3 +59,4 @@ end
 function initializeStage(obj)
 
 end
+
