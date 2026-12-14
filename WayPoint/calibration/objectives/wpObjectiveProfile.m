@@ -1,6 +1,6 @@
 function [profile,profiles] = wpObjectiveProfile(id)
 % Shared objective selection; empty coefficient means uncalibrated.
-    profiles=jsondecode(fileread(fullfile(fileparts(mfilename('fullpath')),'objectives','objective-profiles.json')));
+    profiles=jsondecode(fileread(fullfile(fileparts(mfilename('fullpath')),'objective-profiles.json')));
     preferences=struct;
     if ispref('WayPoint'),preferences=getpref('WayPoint');end
     for k=1:numel(profiles)

@@ -7,4 +7,4 @@ It is stored at the original published precision. Residuals are below 0.5%.
 Both axes use the same scale; Y was not independently measured.
 
 Original ruler images were not present in the source repository inspected.
-No synthetic images have been substituted. See ../MICROMETER_FOV.md.
+No synthetic images have been substituted.

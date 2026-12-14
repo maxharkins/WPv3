@@ -1,8 +1,0 @@
-{
-  "um_per_pixel": 0.8033239998252606,
-  "pixels_per_100um": 124.48277410080124,
-  "dx_dy": -0.018391309473471135,
-  "tilt_degrees_from_vertical": 1.0536256303912623,
-  "fit_rms_px": 0.7494816658774689,
-  "note": "Refined long-stem fit. Deskewed display removes x shear only; not a full 2D calibration. Source TIFF unchanged."
-}

@@ -398,4 +398,4 @@ WayPoint is designed for controlled, repeatable galvo-based fabrication and volu
 
 Objective profiles, source measurements, power calibration and stage-to-image
 analysis are organized under [WayPoint/calibration](WayPoint/calibration/README.md).
-Both zoom conversion functions remain at the calibration root.
+Both zoom conversion functions live in calibration/objectives.
