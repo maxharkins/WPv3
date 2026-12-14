@@ -8,6 +8,8 @@ function initializeApp(hWP)
     hWP.hSICtl = evalin('base', 'hSICtl');
 
     hWP.Config = getConfig();
+    hWP.PowerCalibrationPushTool.ClickedCallback = @(~,~) handleCalibratePockelCellButton(hWP);
+    hWP.PowerCalibrationPushTool.Tooltip = 'Load or measure Pockels cell power calibration';
 
     setupSceneCleanup(hWP);
 

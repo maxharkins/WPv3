@@ -16,6 +16,7 @@ function refreshSelectedObjectSettings(hWP)
         control.Value = settings.(fields{i,1});
         setappdata(control, 'WPObjectID', object.ID);
     end
+    refreshObjectivePower(hWP);
     hWP.SelectedObjectNameLabel.Text = object.Name;
     hWP.AblationSettingsPanel.Visible = 'on';
 end

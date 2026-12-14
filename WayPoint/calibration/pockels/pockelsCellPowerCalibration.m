@@ -16,7 +16,7 @@ function PockelsCalibration = pockelsCellPowerCalibration(hSI, varargin)
 %   'SavePath'         : MAT file path (optional, auto-generated when empty)
 %   'SaveDir'          : output folder (optional, auto-generated when empty)
 %   'FigureDPI'        : exported figure resolution (default 400)
-%   'ShowPlot'         : true/false (default true)
+%   'ShowPlot'         : show the plot window (default true); always saves PNG
 %   'RMSEThreshold'    : acceptance threshold in W (default 0.05)
 %
 % This workflow explicitly measures the transfer from power meter location
@@ -43,6 +43,8 @@ parser.addParameter('ShowPlot', true, @(x) islogical(x) && isscalar(x));
 parser.addParameter('RMSEThreshold', 0.05, @(x) isnumeric(x) && isscalar(x) && x > 0);
 parser.parse(hSI, varargin{:});
 opts = parser.Results;
+% Always blank output on errors, cancellation or normal return.
+beamCleanup = onCleanup(@() blankCalibrationBeam(hSI)); %#ok<NASGU>
 
 pf_samples = opts.PFSamples(:);
 if any(pf_samples < 0 | pf_samples > 1)
@@ -71,6 +73,8 @@ setPowerFractionSafe(hSI, pfTransfer);
 pause(opts.SettleTime);
 powerDownstream_ref_W = promptPositiveScalar( ...
     'Enter power immediately downstream of the Pockels cell (W): ');
+setPowerFractionSafe(hSI, 0.0);
+askReadyOrAbort('Ready to measure power exiting the objective? [y/N]: ');
 setPowerFractionSafe(hSI, pfTransfer);
 pause(opts.SettleTime);
 powerObjective_ref_W = promptPositiveScalarWithPointBeam( ...
@@ -138,10 +142,12 @@ D = p(4);
 y_fit = model(p, x);
 RMSE = sqrt(mean((y_fit - y) .^ 2));
 
-Pmin = D - abs(A);
-Pmax = D + abs(A);
+Pmin = D;
+Pmax = D + A;
 
 PockelsCalibration = struct();
+PockelsCalibration.modelType = 'sin2';
+PockelsCalibration.ObjectiveCalibration = wpObjectiveProfile();
 PockelsCalibration.A = A;
 PockelsCalibration.omega = omega;
 PockelsCalibration.phi = phi;
@@ -174,32 +180,35 @@ PockelsCalibration.objectivePowerToPCPower = @(powerObj_W) powerObj_W .* powerEf
 
 PockelsCalibration.equations = struct( ...
     'downstream_W', 'P_pc_W = A*sin(omega*Pct + phi)^2 + D', ...
-    'objective_W', 'P_obj_W = (A*sin(omega*Pct + phi) + D) / powerEfficiency', ...
-    'objective_mW', 'P_obj_mW = 1000*(A*sin(omega*Pct + phi) + D)/powerEfficiency');
+    'objective_W', 'P_obj_W = (A*sin(omega*Pct + phi)^2 + D) / powerEfficiency', ...
+    'objective_mW', 'P_obj_mW = 1000*(A*sin(omega*Pct + phi)^2 + D)/powerEfficiency');
 
-fig = [];
-ax = [];
+visibility = 'off';
 if opts.ShowPlot
-    fig = figure('Name', 'Pockels Calibration', 'Color', 'w');
-    ax = axes(fig);
-    plot(ax, x, y, 'ko', 'MarkerFaceColor', [0.1 0.4 0.9], 'DisplayName', 'Measured downstream');
-    hold on;
-    xFine = linspace(0, 100, 500);
-    yFine = model(p, xFine);
-    plot(ax, xFine, yFine, 'r-', 'LineWidth', 1.5, 'DisplayName', 'Fit downstream');
-    yObjFine_mW = 1e3 .* (yFine ./ powerEfficiency);
-    plot(ax, xFine, yObjFine_mW ./ 1e3, '--', 'Color', [0 0.5 0], 'LineWidth', 1.2, ...
-        'DisplayName', 'Derived objective');
-    xlabel(ax, 'Pockels Cell Command (%)');
-    ylabel(ax, 'Power (W)');
-    title(ax, sprintf('Pockels Cell Calibration (RMSE = %.4f W downstream)', RMSE));
-    try
-        subtitle(ax, sprintf('Transfer factor = %.5fx (downstream/objective)', powerEfficiency));
-    catch
-    end
-    legend(ax, 'Location', 'best');
-    grid on;
+    visibility = 'on';
 end
+fig = figure('Name', 'Pockels Calibration', 'Color', 'w', 'Visible', visibility);
+if ~opts.ShowPlot
+    plotCleanup = onCleanup(@() delete(fig)); %#ok<NASGU>
+end
+ax = axes(fig);
+plot(ax, x, y, 'ko', 'MarkerFaceColor', [0.1 0.4 0.9], 'DisplayName', 'Measured downstream');
+hold(ax, 'on');
+xFine = linspace(0, 100, 500);
+yFine = model(p, xFine);
+plot(ax, xFine, yFine, 'r-', 'LineWidth', 1.5, 'DisplayName', 'Fit downstream');
+yObjFine_mW = 1e3 .* (yFine ./ powerEfficiency);
+plot(ax, xFine, yObjFine_mW ./ 1e3, '--', 'Color', [0 0.5 0], 'LineWidth', 1.2, ...
+    'DisplayName', 'Derived objective');
+xlabel(ax, 'Pockels Cell Command (%)');
+ylabel(ax, 'Power (W)');
+title(ax, sprintf('Pockels Cell Calibration (RMSE = %.4f W downstream)', RMSE));
+try
+    subtitle(ax, sprintf('Transfer factor = %.5fx (downstream/objective)', powerEfficiency));
+catch
+end
+legend(ax, 'Location', 'best');
+grid(ax, 'on');
 
 % ----- Save outputs (data + metadata + high-resolution figure) -----
 [outDir, baseStem] = resolveOutputPath(opts.SavePath, opts.SaveDir);
@@ -217,6 +226,7 @@ calibrationMeta.host = string(getenv('COMPUTERNAME'));
 if strlength(calibrationMeta.host) == 0
     calibrationMeta.host = string(getenv('HOSTNAME'));
 end
+calibrationMeta.ObjectiveCalibration = PockelsCalibration.ObjectiveCalibration;
 calibrationMeta.pf_samples = pf_samples;
 calibrationMeta.downstreamPower_measured_W = power_measured;
 calibrationMeta.transferMeasurement = struct( ...
@@ -230,22 +240,18 @@ calibrationMeta.fit = struct( ...
     'RMSEAccepted', RMSE < opts.RMSEThreshold);
 calibrationMeta.paths = struct('mat', savePath, 'metadataTxt', metaPath, 'figurePng', figPath);
 
-save(savePath, 'PockelsCalibration', 'calibrationMeta');
+try
+    exportgraphics(ax, figPath, 'Resolution', opts.FigureDPI);
+catch
+    print(fig, figPath, '-dpng', sprintf('-r%d', round(opts.FigureDPI)));
+end
 writeMetadataLog(metaPath, PockelsCalibration, calibrationMeta, opts);
 
-if opts.ShowPlot && ~isempty(fig) && isgraphics(ax)
-    try
-        % Export only the main axes to avoid the "too much of figure" export issue.
-        exportgraphics(ax, figPath, 'Resolution', opts.FigureDPI);
-    catch
-        % Fallback for older MATLAB variants.
-        print(fig, figPath, '-dpng', sprintf('-r%d', round(opts.FigureDPI)));
-    end
-end
 
 PockelsCalibration.paths = calibrationMeta.paths;
 PockelsCalibration.generatedAt_local = calibrationMeta.generatedAt_local;
 PockelsCalibration.calibrationMeta = calibrationMeta;
+save(savePath, 'PockelsCalibration', 'calibrationMeta');
 
 % Auto-register into active WP app when available.
 try
@@ -266,9 +272,7 @@ end
 fprintf('\nCalibration saved:\n');
 fprintf('  MAT:      %s\n', savePath);
 fprintf('  Metadata: %s\n', metaPath);
-if opts.ShowPlot
-    fprintf('  Figure:   %s\n', figPath);
-end
+fprintf('  Figure:   %s\n', figPath);
 end
 
 function power = percentToPowerModel(percent, A, omega, phi, D)
@@ -330,7 +334,7 @@ end
 function v = promptPositiveScalar(promptText)
 while true
     v = input(promptText);
-    if isnumeric(v) && isscalar(v) && isfinite(v) && v >= 0
+    if isnumeric(v) && isscalar(v) && isfinite(v) && v > 0
         return;
     end
     fprintf('Input must be a positive finite scalar.\n');
@@ -472,4 +476,13 @@ fprintf(fid, '----------------\n');
 fprintf(fid, 'MAT file:      %s\n', meta.paths.mat);
 fprintf(fid, 'Metadata text: %s\n', meta.paths.metadataTxt);
 fprintf(fid, 'Figure PNG:    %s\n', meta.paths.figurePng);
+end
+
+
+function blankCalibrationBeam(hSI)
+try
+    setPowerFractionSafe(hSI, 0);
+catch ME
+    warning('WPCal:Blanking', 'Could not blank calibration beam: %s', ME.message);
+end
 end

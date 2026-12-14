@@ -14,6 +14,7 @@ function updateObjectScanSetting(hWP, name, control)
     settings.(name) = control.Value;
     try
         hWP.hScene.setScanSettings(index, settings);
+        if strcmp(name, 'power_pct'), refreshObjectivePower(hWP); end
     catch err
         control.Value = previous.(name);
         uialert(hWP.UIFigure, err.message, 'Invalid scan setting');
