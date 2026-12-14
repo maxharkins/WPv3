@@ -6,6 +6,8 @@ function initializeApp(hWP)
 
     hWP.Config = getConfig();
 
+    setupSceneCleanup(hWP);
+
     setupObjectControls(hWP);
 
     initializePlotXY(hWP)

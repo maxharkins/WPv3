@@ -4,8 +4,13 @@ classdef WPScene < handle
         hObjects = {}
     end
 
+    properties (Access = private)
+        SliceCleanups
+    end
+
     methods
         function obj = WPScene(objects)
+            obj.SliceCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
             % ------------------------------------------------------------
             % Create an empty scene or populate it with existing objects
             % ------------------------------------------------------------
@@ -76,6 +81,8 @@ classdef WPScene < handle
             end
             copy = source;
             copy.ID = char(java.util.UUID.randomUUID());
+            copy.Slices = [];
+            copy.SlicesDirty = true;
             baseName = [char(copy.Name), ' copy'];
             copy.Name = baseName;
             names = cellfun(@(o)char(o.Name), obj.hObjects, 'UniformOutput', false);
@@ -143,6 +150,64 @@ classdef WPScene < handle
             order = [order(1:targetIndex-1), sourceIndex, order(targetIndex:end)];
             obj.hObjects = reshape(obj.hObjects(order), [], 1);
             index = targetIndex;
+        end
+
+        function setObjectSlices(obj, index, slices, cleanup)
+            % ------------------------------------------------------------
+            % Accept results from the caller; this method does not slice
+            % ------------------------------------------------------------
+            id = obj.objectID(index);
+            if ~isstruct(slices) || ~isscalar(slices) || ~isfield(slices, 'FilePath')
+                error('WPScene:Slices', 'Slices must be a scalar struct containing FilePath and any metadata.');
+            end
+            validateattributes(slices.FilePath, {'char','string'}, {'scalartext','nonempty'});
+            if ~isfile(slices.FilePath)
+                error('WPScene:SliceFile', 'The slice file does not exist.');
+            end
+            if ~isa(cleanup, 'onCleanup') || ~isscalar(cleanup)
+                error('WPScene:SliceCleanup', 'Supply the onCleanup handle that owns these temporary files.');
+            end
+            if ~isa(obj.SliceCleanups, 'containers.Map')
+                obj.SliceCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
+            end
+            % Replacing a key releases the previous job's cleanup handle.
+            obj.SliceCleanups(id) = cleanup;
+            obj.hObjects{index}.Slices = slices;
+            obj.hObjects{index}.SlicesDirty = false;
+        end
+
+        function clearObjectSlices(obj, index)
+            % ------------------------------------------------------------
+            % Release only this object's slice resources
+            % ------------------------------------------------------------
+            id = obj.objectID(index);
+            obj.hObjects{index}.Slices = [];
+            obj.hObjects{index}.SlicesDirty = true;
+            if isa(obj.SliceCleanups, 'containers.Map') && isKey(obj.SliceCleanups, id)
+                remove(obj.SliceCleanups, id);
+            end
+        end
+
+        function removeObject(obj, index)
+            obj.clearObjectSlices(index);
+            obj.hObjects(index) = [];
+        end
+
+        function cleanupSlices(obj)
+            % ------------------------------------------------------------
+            % Release all owned jobs on app close or scene destruction
+            % ------------------------------------------------------------
+            if isa(obj.SliceCleanups, 'containers.Map') && obj.SliceCleanups.Count > 0
+                remove(obj.SliceCleanups, keys(obj.SliceCleanups));
+            end
+            for i = 1:numel(obj.hObjects)
+                obj.hObjects{i}.Slices = [];
+                obj.hObjects{i}.SlicesDirty = true;
+            end
+        end
+
+        function delete(obj)
+            obj.cleanupSlices();
         end
     end
 
@@ -218,7 +283,8 @@ classdef WPScene < handle
                 'SourcePath', '', ...
                 'ID', char(java.util.UUID.randomUUID()), ...
                 'ScanSettings', WPScene.defaultScanSettings(), ...
-                'SlicesDirty', true ...
+                'SlicesDirty', true, ...
+                'Slices', [] ...
                 );
 
             % ------------------------------------------------------------

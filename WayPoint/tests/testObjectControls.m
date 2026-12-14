@@ -9,11 +9,20 @@ function testObjectControls()
     scene = WPScene({first,second});
     app = makeObjectControlsTestApp(scene);
     guard = onCleanup(@() delete(app.UIFigure)); %#ok<NASGU>
+    app.LaserExposureGridLayout.RowHeight = {'1x',20,'1x',20};
+    exposureRows = app.LaserExposureGridLayout.RowHeight;
+    app.DwellTimeValueLabel.Text = '2.5';
+    app.ObjectivePowerValueLabel.Text = '1.2';
     setupObjectControls(app);
     assert(isempty(app.ObjectListBox.Value));
     assert(strcmp(app.AblationSettingsPanel.Visible, 'off'));
-    assert(strcmp(app.DwellTimeLabel.Visible, 'off'));
-    assert(strcmp(app.ObjectivePowerLabel.Visible, 'off'));
+    assert(strcmp(app.DwellTimeLabel.Visible, 'on'));
+    assert(strcmp(app.DwellTimeValueLabel.Visible, 'on'));
+    assert(strcmp(app.ObjectivePowerLabel.Visible, 'on'));
+    assert(strcmp(app.ObjectivePowerValueLabel.Visible, 'on'));
+    assert(isequal(app.LaserExposureGridLayout.RowHeight, exposureRows));
+    assert(strcmp(app.DwellTimeValueLabel.Text, '2.5'));
+    assert(strcmp(app.ObjectivePowerValueLabel.Text, '1.2'));
     assert(strcmp(button('WPMoveObjectUp').Enable, 'off'));
     assert(strcmp(button('WPMoveObjectDown').Enable, 'off'));
 

@@ -17,12 +17,6 @@ function setupObjectControls(hWP)
         end
         control.ValueChangedFcn = @(source,~) updateObjectScanSetting(hWP, name, source);
     end
-    hWP.DwellTimeLabel.Visible = 'off';
-    hWP.DwellTimeValueLabel.Visible = 'off';
-    hWP.ObjectivePowerLabel.Visible = 'off';
-    hWP.ObjectivePowerValueLabel.Visible = 'off';
-    hWP.LaserExposureGridLayout.RowHeight = {'1x',0,'1x',0};
-
     % ------------------------------------------------------------
     % Place reorder buttons below the object list
     % ------------------------------------------------------------
