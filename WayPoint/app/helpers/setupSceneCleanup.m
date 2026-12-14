@@ -4,7 +4,7 @@ function setupSceneCleanup(hWP)
     % ------------------------------------------------------------
     if ~isappdata(hWP.UIFigure, 'WPSceneCleanupListener')
         listener = addlistener(hWP.UIFigure, 'ObjectBeingDestroyed', ...
-            @(~,~) cleanupSceneSlices(hWP));
+            @(~,~) cleanupSceneQuantization(hWP));
         setappdata(hWP.UIFigure, 'WPSceneCleanupListener', listener);
     end
 end

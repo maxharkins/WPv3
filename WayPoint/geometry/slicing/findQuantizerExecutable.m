@@ -1,10 +1,10 @@
-function exe = findSlicerExecutable()
+function exe = findQuantizerExecutable()
 
     % ------------------------------------------------------------
     % Locate WayPoint relative to this function
     % ------------------------------------------------------------
-    slicingDir = fileparts(mfilename('fullpath'));
-    geometryDir = fileparts(slicingDir);
+    geometryBackendDir = fileparts(mfilename('fullpath'));
+    geometryDir = fileparts(geometryBackendDir);
     wayPointDir = fileparts(geometryDir);
 
     buildDir = fullfile(wayPointDir, 'native', 'slicer', 'build');
@@ -28,6 +28,6 @@ function exe = findSlicerExecutable()
         end
     end
 
-    error('WPSlicer:NotBuilt', ...
-        'Slicer executable not found. Build the C++ slicer first.');
+    error('WPQuantizer:NotBuilt', ...
+        'Quantizer executable not found. Build the native backend first.');
 end

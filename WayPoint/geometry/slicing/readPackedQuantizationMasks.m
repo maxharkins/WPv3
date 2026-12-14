@@ -1,4 +1,4 @@
-function header = readPackedSliceMasks(filePath, consumeTile)
+function header = readPackedQuantizationMasks(filePath, consumeTile)
 % Read native wpslicer metadata, optionally streaming packed tile batches.
 % consumeTile(tile, words) receives uint32 words shaped [word, row, layer].
 % tile.OriginPixel is zero-based [x y z]. Bit 1 is the lowest X sample.
@@ -9,15 +9,15 @@ function header = readPackedSliceMasks(filePath, consumeTile)
     % ------------------------------------------------------------
     fid = fopen(filePath, 'r', 'ieee-le');
     if fid == -1
-        error('WPSlicer:File', 'Cannot open mask file: %s', filePath);
+        error('WPQuantizer:File', 'Cannot open mask file: %s', filePath);
     end
     cleanup = onCleanup(@() fclose(fid)); %#ok<NASGU>
     magic = char(fread(fid, 8, '*uint8').');
     if strcmp(magic, 'WPSRECT1')
-        error('WPSlicer:Format', 'This file contains rectangles. Read it with readSliceRectangles.');
+        error('WPQuantizer:Format', 'This file contains rectangles. Read it with readQuantizedRectangles.');
     end
     if ~strcmp(magic, 'WPSMASK1')
-        error('WPSlicer:Format', 'Not a WayPoint packed mask file.');
+        error('WPQuantizer:Format', 'Not a WayPoint packed mask file.');
     end
     version = fread(fid, 2, '*uint32');
     dimensions = fread(fid, 5, '*uint64');
@@ -25,7 +25,7 @@ function header = readPackedSliceMasks(filePath, consumeTile)
     if numel(version) ~= 2 || version(1) ~= 1 || version(2) ~= 0 || ...
             numel(dimensions) ~= 5 || any(dimensions == 0) || ...
             numel(geometry) ~= 5 || any(~isfinite(geometry)) || any(geometry(4:5) <= 0)
-        error('WPSlicer:Header', 'Invalid or unsupported mask header.');
+        error('WPQuantizer:Header', 'Invalid or unsupported mask header.');
     end
     header = struct('Size', dimensions(1:3).', ...
         'TileSize', dimensions(4), 'BatchSize', dimensions(5), ...
@@ -47,7 +47,7 @@ function header = readPackedSliceMasks(filePath, consumeTile)
     while ftell(fid) < fileSize
         record = fread(fid, 7, '*uint64');
         if numel(record) ~= 7
-            error('WPSlicer:Truncated', 'Incomplete tile header.');
+            error('WPQuantizer:Truncated', 'Incomplete tile header.');
         end
         origin = record(1:3);
         extent = record(4:6);
@@ -55,20 +55,20 @@ function header = readPackedSliceMasks(filePath, consumeTile)
                 any(extent > dimensions(1:3)-origin) || ...
                 any(extent(1:2) > header.TileSize) || extent(3) > header.BatchSize || ...
                 record(7) ~= idivide(extent(1)-1, uint64(32))+1
-            error('WPSlicer:Tile', 'Invalid tile dimensions.');
+            error('WPQuantizer:Tile', 'Invalid tile dimensions.');
         end
         expectedExtent = min([header.TileSize; header.TileSize; header.BatchSize], ...
             dimensions(1:3)-expectedOrigin);
         if ~isequal(origin, expectedOrigin) || ~isequal(extent, expectedExtent)
-            error('WPSlicer:TileOrder', 'Missing, duplicated, or out-of-order tile batch.');
+            error('WPQuantizer:TileOrder', 'Missing, duplicated, or out-of-order tile batch.');
         end
         count = double(record(7))*double(extent(2))*double(extent(3));
         if count > flintmax || count*4 > fileSize-ftell(fid)
-            error('WPSlicer:Truncated', 'Incomplete or oversized tile payload.');
+            error('WPQuantizer:Truncated', 'Incomplete or oversized tile payload.');
         end
         words = fread(fid, count, '*uint32');
         if numel(words) ~= count
-            error('WPSlicer:Truncated', 'Incomplete tile payload.');
+            error('WPQuantizer:Truncated', 'Incomplete tile payload.');
         end
         words = reshape(words, double([record(7), extent(2), extent(3)]));
         tile = struct('OriginPixel', origin.', 'Size', extent.');
@@ -84,6 +84,6 @@ function header = readPackedSliceMasks(filePath, consumeTile)
         end
     end
     if expectedOrigin(3) ~= header.Size(3)
-        error('WPSlicer:Truncated', 'Mask file does not contain the complete volume.');
+        error('WPQuantizer:Truncated', 'Mask file does not contain the complete volume.');
     end
 end
