@@ -1,5 +1,6 @@
-function [tiles, windows] = getTileRectangles(rectangles, centers, fieldSize, overlap)
+function [tiles, windows, rectanglesCenterWH_um] = getTileRectangles(rectangles, centers, fieldSize, overlap)
 % Assign rectangles to fields; output bounds are relative to field centers.
+% Third output: cells of [centerX centerY width height], also in center-relative microns.
 % Zero overlap exposes each region once. Positive overlap expands exclusive
 % conservative cores by half the requested seam width in both axes.
     rectangles=validateRectangles(rectangles);
@@ -19,4 +20,11 @@ function [tiles, windows] = getTileRectangles(rectangles, centers, fieldSize, ov
     remaining=rectangles;
     for t=1:numel(windows),remaining=rectangleSet('subtract',remaining,windows{t});end
     if ~isempty(remaining),error('WPPlan:CoverageGap','Exposure windows leave uncovered rectangles.');end
+    if nargout>=3
+        rectanglesCenterWH_um=cell(size(tiles));
+        for t=1:numel(tiles)
+            bounds=tiles{t};
+            rectanglesCenterWH_um{t}=[(bounds(:,1:2)+bounds(:,3:4))/2 bounds(:,3:4)-bounds(:,1:2)];
+        end
+    end
 end

@@ -1,9 +1,12 @@
 # Shared stage planning
 
-`getScanPlan(geometry, fieldSize, overlap, scanType, zLevels, startXY)` builds
-hardware-free plans. All distances and coordinates are microns. `fieldSize`
+`getStagePlan(geometry, fieldSize, overlap, scanType, zLevels, startXY)` builds
+hardware-free stage plans: field positions, Z levels, and tile-local regions.
+It does not generate galvo trajectories. All distances and coordinates are microns. `fieldSize`
 is the supplied usable square field side; this module applies no hidden optical
-margin or calibration. `startXY` defaults to `[0 0]`.
+margin or calibration. `startXY` defaults to empty: scanning starts at the leftmost selected field
+(uppermost on ties). Supply XY explicitly to select the nearer end of the scanning route.
+Imaging mosaics retain their regular serpentine grid order.
 
 Supported scan types:
 
@@ -22,16 +25,51 @@ layers use `zeros(0,4)`. Returned `Tiles` have world `XY`, physical `Z`, and a
 full capture fields; ablation rectangles describe assigned object geometry.
 Input layer order is preserved, and volume Z values must be unique.
 
+Each tile also returns `RectanglesCenterWH_um`, a cell per occupied Z level of
+`[centerX centerY width height]` rows. These are the same clipped, overlap-assigned regions
+as `Rectangles`, in microns relative to the FOV center. Center X/Y can be negative,
+width/height are positive, and every rectangle stays within ±`fieldSize/2`.
+These are rectangle regions, not ordered galvo trajectories. They are not
+integer source pixel indices: FOV boundaries may cut through source pixels,
+and no rounding or rasterization is applied.
+
 ```matlab
-plan = getScanPlan([0 0 250 80],100,20,'extrusion',[0 2 4]);
-plan = getScanPlan(object.Slices,100,20,'volume');
-plan = getScanPlan([0 0 250 80],100,20,'mosaic-stack',[0 2 4]);
+tile = plan.Tiles(1);
+z = tile.Z(1);
+centerWH = tile.RectanglesCenterWH_um{1};
+worldCenterWH = centerWH;
+worldCenterWH(:,1:2) = worldCenterWH(:,1:2) + tile.XY;
 ```
 
-Ablation uses exact rectangle-area greedy coverage with redundancy removal,
-a coarse-grid fallback, and nearest-neighbor / bounded 2-opt stage ordering.
-Coverage considers every layer's XY footprint, without raster expansion.
-The heuristic does not guarantee the global minimum number of fields or route.
+```matlab
+plan = getStagePlan([0 0 250 80],100,20,'extrusion',[0 2 4]);
+plan = getStagePlan(object.Slices,100,20,'volume');
+plan = getStagePlan([0 0 250 80],100,20,'mosaic-stack',[0 2 4]);
+```
+
+Scanning uses a native C++ backend linked to
+[SetCoveringSolver](https://github.com/fontanf/setcoveringsolver). It marks
+occupied XY bins of side `(fieldSize-overlap)/4` directly from the rectangle
+runs, without forming an exact XY union across Z layers. Candidates cover 4×4
+whole bins with their exclusive cores. The sparse incidence graph has exactly
+16 candidate memberships per occupied bin. Covering whole bins conservatively
+covers all original geometry, including thin features; it may cover extra empty
+space or need more fields than a continuous-placement optimum.
+
+The solver runs greedy selection followed by local search capped at 50 ms,
+10,000 iterations, or 1,000 iterations without improvement. The time cap applies
+to local search, not input parsing, binning, greedy selection, or MATLAB clipping.
+A regular-grid cover is retained if it uses fewer fields. Native coverage is
+checked independently against every occupied bin. No global optimum or
+millisecond end-to-end runtime is promised. More than two million bins is
+rejected explicitly rather than silently dropping geometry.
+
+Fields are ordered in serpentine columns starting at the uppermost leftmost
+field. An explicit `startXY` selects the nearer end of this route. This avoids
+quadratic nearest-neighbor/2-opt ordering for the scanning plan; `getStageOrder`
+remains independently callable. `plan.Coverage` reports solver name, candidate
+count, occupied-bin count, and native covering time.
+
 Mosaics preserve their grid and acquisition order; their pitch is field size
 minus overlap. They include the whole bounding box, including empty interior.
 
@@ -57,8 +95,27 @@ own slice files. Native files are streamed into physical rectangle layers,
 but the complete rectangle plan is currently held in memory; very fragmented
 volumes may require a disk-backed planner later.
 
-Run the hardware-free regression from the repository root:
+Build the scanning backend once from the repository root (CMake, a C++17
+compiler, and network access for pinned dependencies are required):
+
+```sh
+cmake -S WayPoint/native/stagecover -B WayPoint/native/stagecover/build -DCMAKE_BUILD_TYPE=Release
+cmake --build WayPoint/native/stagecover/build --config Release --target wpstagecover --parallel
+ctest --test-dir WayPoint/native/stagecover/build -C Release --output-on-failure
+```
+
+Only scanning needs this executable; mosaic planning remains MATLAB-only.
+Run the hardware-free MATLAB regression from the repository root:
 
 ```matlab
 addpath('WayPoint/tests'); testStagePlanning
 ```
+
+## Fast 2D point ordering
+
+`get2DHamiltonianPath(points, startXY)` uses an in-process nanoflann MEX backend
+for nearest-unvisited routing plus bounded local improvements. It returns
+`[orderedXY, order, info]`, preserving input rows and visiting duplicates
+separately. It can order FOV centers or rectangle midpoints without generating
+galvo scan lines. It does not alter the stage planner's serpentine route.
+See [build instructions and examples](../native/visitorder2d/README.md).

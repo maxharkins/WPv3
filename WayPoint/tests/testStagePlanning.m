@@ -17,16 +17,18 @@ function testStagePlanning()
     sparse=[0 0 10 10;400 400 410 410];
     [centers,info]=getStageCoverage(sparse,100,20,'adaptive',[-20 -20]);
     assert(size(centers,1)==2&&info.UncoveredArea_um2==0);
+    assert(strcmp(info.Solver,'SetCoveringSolver') && info.TargetBinCount>0);
+    assert(info.NativeTime_s>=0);
     getTileRectangles(sparse,centers,100,20);
-    a=getScanPlan([0 0 180 20],100,20,'extrusion',[0 5 10]);
+    a=getStagePlan([0 0 180 20],100,20,'extrusion',[0 5 10]);
     assert(all(arrayfun(@(t)isequal(t.Z,[0 5 10]),a.Tiles)));
     layers=struct('Z',{0,5,10},'Rectangles',{[0 0 10 10],zeros(0,4),[400 400 410 410]});
-    v=getScanPlan(layers,100,20,'volume');
+    v=getStagePlan(layers,100,20,'volume');
     assert(numel(v.Tiles)==2);
     assert(isequal(sort([v.Tiles.Z]),[0 10]));
     assert(all(arrayfun(@(t)numel(t.Z)==1,v.Tiles)));
-    m=getScanPlan(sparse,100,20,'mosaic',7);
-    s=getScanPlan(sparse,100,20,'mosaic-stack',[7 9]);
+    m=getStagePlan(sparse,100,20,'mosaic',7);
+    s=getStagePlan(sparse,100,20,'mosaic-stack',[7 9]);
     assert(isequal(vertcat(m.Tiles.XY),vertcat(s.Tiles.XY)));
     assert(all(arrayfun(@(t)isequal(t.Z,[7 9]),s.Tiles)));
     xy=vertcat(s.Tiles.XY);assert(all(abs(diff(unique(xy(:,1)))-80)<1e-8));
@@ -36,17 +38,40 @@ function testStagePlanning()
     % Native rectangles are cell edges, with nonzero origin and physical Z.
     file=[tempname '.wpr'];guard=onCleanup(@()delete(file)); %#ok<NASGU>
     fid=fopen(file,'w','ieee-le');fwrite(fid,'WPSRECT1','char');
-    fwrite(fid,[1 0],'uint32');fwrite(fid,[4 4 1],'uint64');
+    fwrite(fid,[1 0],'uint32');fwrite(fid,[4 4 3],'uint64');
     fwrite(fid,[100 -200 30 2 3],'double');
-    fwrite(fid,[0 1],'uint64');fwrite(fid,[1 2 2 1],'uint64');fclose(fid);
-    n=getScanPlan(struct('FilePath',file),100,0,'volume');
-    assert(n.Tiles.Z==31.5);
+    fwrite(fid,[0 0],'uint64'); % empty leading layer
+    fwrite(fid,[1 1],'uint64');fwrite(fid,[1 2 2 1],'uint64');
+    fwrite(fid,[2 0],'uint64');fclose(fid); % empty trailing layer
+    readSliceRectangles(file,@checkEmptyLayer);
+    n=getStagePlan(struct('FilePath',file),100,0,'volume');
+    assert(n.Tiles.Z==34.5);
     physical=n.Tiles.Rectangles{1}+[n.Tiles.XY n.Tiles.XY];
     assert(isequal(physical,[102 -196 106 -194]));
-    empty=getScanPlan(struct('Z',0,'Rectangles',zeros(0,4)),100,0,'volume');
+    % Scanning starts at a selected leftmost field, independent of origin.
+    left=getStagePlan(struct('Z',0,'Rectangles',[-410 -20 -400 -10;20 50 30 60]),100,0,'volume');
+    xy=vertcat(left.Tiles.XY);
+    assert(xy(1,1)==min(xy(:,1)));
+    % Boundary candidates fit separated off-grid clusters into one field each.
+    clusters=[0 0 10 10;70 0 80 10;300 0 310 10;370 0 380 10];
+    [fit,fitInfo]=getStageCoverage(clusters,100,0,'adaptive');
+    assert(size(fit,1)==2 && fitInfo.UncoveredArea_um2==0);
+    empty=getStagePlan(struct('Z',0,'Rectangles',zeros(0,4)),100,0,'volume');
     assert(isempty(empty.Tiles));
     try,getStageCoverage(sparse,100,100);error('Test:Expected','Invalid overlap accepted');
     catch err,assert(~strcmp(err.identifier,'Test:Expected'));end
+    % Midpoint export clips a boundary-crossing run in physical coordinates,
+    % retaining fractional edges and the requested 20 um seam.
+    [bounds,~,centerWH]=getTileRectangles([10.25 20.25 160.5 40.75], ...
+        [40 30;120 30],100,20);
+    assert(isequal(centerWH{1},[10.125 .5 79.75 20.5]));
+    assert(isequal(centerWH{2},[-4.75 .5 90.5 20.5]));
+    assert(isequal(bounds{1},[centerWH{1}(:,1:2)-centerWH{1}(:,3:4)/2 centerWH{1}(:,1:2)+centerWH{1}(:,3:4)/2]));
+    [~,~,emptyCenterWH]=getTileRectangles(zeros(0,4),[0 0],100,0);
+    assert(isequal(size(emptyCenterWH{1}),[0 4]));
+    for exportPlan={a,v,m,s,n,left,empty}
+        checkTileExports(exportPlan{1});
+    end
     % Independent polygon-area verification on translated, overlapping inputs.
     rng(17);
     for trial=1:8
@@ -94,5 +119,29 @@ function p=asPolygon(rectangles)
     for k=1:size(rectangles,1)
         r=rectangles(k,:);
         p=union(p,polyshape(r([1 3 3 1]),r([2 2 4 4])));
+    end
+end
+
+function checkEmptyLayer(layer,rectangles)
+    assert(isa(rectangles,'uint64') && size(rectangles,2)==4);
+    if layer.Index==1
+        assert(isequal(rectangles,uint64([1 2 2 1])));
+    else
+        assert(isempty(rectangles));
+    end
+end
+
+function checkTileExports(plan)
+    for t=1:numel(plan.Tiles)
+        tile=plan.Tiles(t);
+        assert(numel(tile.RectanglesCenterWH_um)==numel(tile.Z));
+        for z=1:numel(tile.Z)
+            r=tile.RectanglesCenterWH_um{z};
+            assert(size(r,2)==4 && all(r(:,3:4)>0,'all'));
+            bounds=[r(:,1:2)-r(:,3:4)/2 r(:,1:2)+r(:,3:4)/2];
+            assert(max(abs(bounds-tile.Rectangles{z}),[],'all')<1e-9);
+            assert(all(bounds(:,1:2)>=-plan.FieldSize_um/2-1e-9,'all'));
+            assert(all(bounds(:,3:4)<=plan.FieldSize_um/2+1e-9,'all'));
+        end
     end
 end

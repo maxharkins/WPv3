@@ -46,7 +46,11 @@ function header = readSliceRectangles(filePath, consumeLayer)
         if count > flintmax/4 || count*32 > fileSize-ftell(fid)
             error('WPSlicer:Truncated', 'Incomplete rectangle payload.');
         end
-        rectangles = fread(fid, [4 count], '*uint64').';
+        if count == 0
+            rectangles = zeros(0,4,'uint64');
+        else
+            rectangles = fread(fid, [4 count], '*uint64').';
+        end
         if size(rectangles,1) ~= count
             error('WPSlicer:Truncated', 'Incomplete rectangle payload.');
         end

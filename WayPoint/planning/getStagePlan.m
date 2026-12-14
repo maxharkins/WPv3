@@ -1,13 +1,15 @@
-function plan = getScanPlan(geometry, fieldSize, overlap, scanType, zLevels, startXY)
-% Shared hardware-free plan for extrusion, volume, mosaic, or mosaic-stack.
+function plan = getStagePlan(geometry, fieldSize, overlap, scanType, zLevels, startXY)
+% Plan stage fields, occupied Z levels, and local regions; no galvo paths.
 % geometry: Nx4 physical bounds, struct layers with Z and Rectangles, or the
 % native slice result (FilePath). Native pixels become cell-edge bounds using
 % the file origin/spacing; coordinates are already in the object's world frame.
 % Extrusion uses Nx4 geometry repeated at zLevels. Volume uses per-layer Z.
 % Mosaics cover the geometry bounding box and capture all requested zLevels.
-% Tiles contain XY (world), Z, and Rectangles (tile-local, one cell per Z).
+% Tiles contain XY (world), Z, and Rectangles (tile-local bounds per Z).
+% RectanglesCenterWH_um contains the same clipped geometry as [centerX centerY width height],
+% in microns relative to each field center, one cell per occupied Z level.
     if nargin<5,zLevels=[];end
-    if nargin<6,startXY=[0 0];end
+    if nargin<6,startXY=[];end
     scanType=validatestring(scanType,{'extrusion','volume','mosaic','mosaic-stack'});
     layers=struct('Z',{},'Rectangles',{});
     if isstruct(geometry)&&isscalar(geometry)&&isfield(geometry,'FilePath')
@@ -54,20 +56,22 @@ function plan = getScanPlan(geometry, fieldSize, overlap, scanType, zLevels, sta
         end
     end
     [centers,coverage]=getStageCoverage(coverageGeometry,fieldSize,overlap,layout,startXY);
-    tiles=repmat(struct('XY',zeros(1,2),'Z',[],'Rectangles',{{}}),size(centers,1),1);
+    tiles=repmat(struct('XY',zeros(1,2),'Z',[],'Rectangles',{{}},'RectanglesCenterWH_um',{{}}),size(centers,1),1);
     for t=1:numel(tiles),tiles(t).XY=centers(t,:);end
     if isMosaic
         for t=1:numel(tiles)
             tiles(t).Z=zLevels;
             tiles(t).Rectangles=repmat({[-1 -1 1 1]*fieldSize/2},1,numel(zLevels));
+            tiles(t).RectanglesCenterWH_um=repmat({[0 0 fieldSize fieldSize]},1,numel(zLevels));
         end
     else
         for i=1:numel(layers)
-            clipped=getTileRectangles(layers(i).Rectangles,centers,fieldSize,overlap);
+            [clipped,~,centerWH]=getTileRectangles(layers(i).Rectangles,centers,fieldSize,overlap);
             for t=1:numel(tiles)
                 if isempty(clipped{t}),continue;end
                 tiles(t).Z(end+1)=layers(i).Z;
                 tiles(t).Rectangles{end+1}=clipped{t};
+                tiles(t).RectanglesCenterWH_um{end+1}=centerWH{t};
             end
         end
         tiles=tiles(arrayfun(@(tile)~isempty(tile.Z),tiles));
