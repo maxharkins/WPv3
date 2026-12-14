@@ -26,6 +26,8 @@ function data = applyScaleRotateAndCenter(data)
     % ------------------------------------------------------------
     % Compute size
     % ------------------------------------------------------------
+    validateattributes(coords, {'numeric'}, {'real','finite','nonempty','ncols',3}, ...
+        mfilename, 'coordinates');
     mins = min(coords,[],1);
     maxs = max(coords,[],1);
     spans = maxs - mins;
@@ -46,7 +48,8 @@ function data = applyScaleRotateAndCenter(data)
     answer = inputdlg(prompt, 'Confirm Scale', [1 60; 1 60]);
 
     if isempty(answer)
-        error('Import cancelled by user.');
+        data = [];
+        return;
     end
 
     targetLen   = str2double(answer{1});
@@ -56,6 +59,9 @@ function data = applyScaleRotateAndCenter(data)
     % Determine scale
     % ------------------------------------------------------------
     if ~isnan(targetLen) && targetLen > 0
+        if longest == 0
+            error('WPImport:ZeroExtent','Cannot scale a single location to a nonzero dimension.');
+        end
         scale = targetLen / longest;
     elseif ~isnan(manualScale) && manualScale > 0
         scale = manualScale;
@@ -76,6 +82,9 @@ function data = applyScaleRotateAndCenter(data)
         [coordsRot, didApply] = rotate3DGui(coords, 'Title', ['Rotate: ' label], 'Faces', faces, 'UseScatter', false);
         if didApply
             coords = coordsRot;
+        else
+            data = [];
+            return;
         end
     end
 

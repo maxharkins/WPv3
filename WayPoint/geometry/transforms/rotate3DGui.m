@@ -19,7 +19,7 @@ function [coordsOut, didApply, Rfinal] = rotate3DGui(coordsIn, varargin)
 % Outputs:
 %   coordsOut : rotated coordinates (same size as input)
 %   didApply  : logical, true if user hit Apply, false if Cancel/closed
-%   Rfinal    : 3x3 rotation matrix applied (about origin)
+%   Rfinal    : 3x3 rotation matrix applied, including optional lay-flat rotation
 
 % ---------------------------
 % Parse inputs
@@ -34,6 +34,8 @@ p.addParameter('ShowAxesTriad', true, @(x) islogical(x) && isscalar(x));
 p.parse(coordsIn, varargin{:});
 
 coordsIn = double(coordsIn);
+validateattributes(coordsIn, {'double'}, {'real','finite','nonempty','ncols',3}, ...
+    mfilename, 'coordsIn');
 faces    = p.Results.Faces;
 
 coordsOut = coordsIn;
@@ -67,13 +69,16 @@ pg.ColumnWidth = {90,'1x',90};
 
 % Internal state: exact orientation matrix (orthonormal, entries in {-1,0,1})
 state.R = eye(3);
+state.layFlat = false;
+state.supportFaces = [];
 
 hGeom = [];
 hTriad = [];
+hFloor = [];
+hContacts = [];
 
 renderGeometry();
 updateTriad();
-updateRotationText();
 
 lblX = uilabel(pg, 'Text', 'Rotate X', 'HorizontalAlignment', 'left');
 lblX.Layout.Row = 1;
@@ -111,6 +116,12 @@ btnReset = uibutton(pg, ...
 btnReset.Layout.Row = 11;
 btnReset.Layout.Column = 1;
 
+flatCheck = uicheckbox(pg, 'Text', 'Lay flat', 'Value', false, ...
+    'ValueChangedFcn', @toggleLayFlat, ...
+    'Tooltip', 'Settle onto a stable supporting surface using an estimated center of mass. Rotations apply before laying flat.');
+flatCheck.Layout.Row = 11;
+flatCheck.Layout.Column = [2 3];
+
 btnTop = uibutton(pg, 'Text', 'XY (Top)', 'ButtonPushedFcn', @(~,~) view(ax, 0, 90));
 btnTop.Layout.Row = 3; btnTop.Layout.Column = 2;
 btnFront = uibutton(pg, 'Text', 'XZ (Front)', 'ButtonPushedFcn', @(~,~) view(ax, 0, 0));
@@ -131,7 +142,11 @@ cancelBtn = uibutton(pg, ...
 cancelBtn.Layout.Row = 14;
 cancelBtn.Layout.Column = [1 3];
 
-uiwait(fig);
+updateRotationText();
+% Keep the figure alive through completion: rendering may dispatch Apply or
+% Cancel before waiting starts. waitfor also returns for an already-set value.
+waitfor(fig, 'UserData', true);
+if isgraphics(fig), delete(fig); end
 
 % ---------------------------
 % Nested callbacks
@@ -147,14 +162,35 @@ uiwait(fig);
         rerender();
     end
 
+    function toggleLayFlat(src,~)
+        state.layFlat = src.Value;
+        rerender();
+    end
+
+    function computeCoordinates()
+        % Always compose from the source: manual rotation, then flattening.
+        coordsOut = applyRotationMatrix(coordsIn, state.R);
+        Rfinal = state.R;
+        if state.layFlat
+            try
+                [coordsOut, flatR, state.supportFaces] = ...
+                    layFlatGeometry(coordsOut, state.supportFaces);
+                Rfinal = flatR * state.R;
+            catch err
+                state.layFlat = false;
+                flatCheck.Value = false;
+                uialert(fig, err.message, 'Cannot lay flat');
+            end
+        end
+    end
+
     function rerender()
         camState.Position  = campos(ax);
         camState.Target    = camtarget(ax);
         camState.UpVector  = camup(ax);
         camState.ViewAngle = camva(ax);
 
-        coordsOut = applyRotationMatrix(coordsIn, state.R);
-        Rfinal = state.R;
+        computeCoordinates();
 
         updateGeometry(coordsOut);
         updateTriad();
@@ -170,10 +206,8 @@ uiwait(fig);
 
     function onApply(~,~)
         didApply = true;
-        coordsOut = applyRotationMatrix(coordsIn, state.R);
-        Rfinal = state.R;
-        uiresume(fig);
-        delete(fig);
+        computeCoordinates();
+        fig.UserData = true;
     end
 
     function onCancel(~,~)
@@ -181,18 +215,17 @@ uiwait(fig);
         coordsOut = coordsIn;
         Rfinal = eye(3);
         if isvalid(fig)
-            uiresume(fig);
-            delete(fig);
+            fig.UserData = true;
         end
     end
 
     function updateRotationText()
-        R = round(state.R);
+        R = Rfinal;
         rotText.Value = {
             'R =', ...
-            sprintf('[ %2d %2d %2d ]', R(1,1), R(1,2), R(1,3)), ...
-            sprintf('[ %2d %2d %2d ]', R(2,1), R(2,2), R(2,3)), ...
-            sprintf('[ %2d %2d %2d ]', R(3,1), R(3,2), R(3,3))
+            sprintf('[ % .4f % .4f % .4f ]', R(1,1), R(1,2), R(1,3)), ...
+            sprintf('[ % .4f % .4f % .4f ]', R(2,1), R(2,2), R(2,3)), ...
+            sprintf('[ % .4f % .4f % .4f ]', R(3,1), R(3,2), R(3,3))
         };
     end
 
@@ -203,11 +236,11 @@ uiwait(fig);
         minVals = min(coordsOut, [], 1);
         maxVals = max(coordsOut, [], 1);
         bbCenter = (minVals + maxVals) / 2;
-        coordsOut = coordsOut - bbCenter;
+        previewCoords = coordsOut - bbCenter;
 
         if ~isempty(faces) && ~p.Results.UseScatter
             hGeom = patch(ax, ...
-                'Vertices', coordsOut, ...
+                'Vertices', previewCoords, ...
                 'Faces', faces, ...
                 'FaceColor', [0.85 0.85 0.88], ...
                 'EdgeColor', 'none', ...
@@ -222,9 +255,9 @@ uiwait(fig);
             camlight(ax, 'right');
         else
             hGeom = scatter3(ax, ...
-                coordsOut(:,1), ...
-                coordsOut(:,2), ...
-                coordsOut(:,3), ...
+                previewCoords(:,1), ...
+                previewCoords(:,2), ...
+                previewCoords(:,3), ...
                 p.Results.PointSize, ...
                 'filled');
         end
@@ -232,8 +265,8 @@ uiwait(fig);
         axis(ax,'equal');
         rotate3d(ax,'on');
 
-        r = max(vecnorm(coordsOut,2,2));
-        R = 1.05 * r;
+        r = max(vecnorm(previewCoords,2,2));
+        R = max(1, 1.05 * r);
         xlim(ax, [-R R]);
         ylim(ax, [-R R]);
         zlim(ax, [-R R]);
@@ -248,7 +281,6 @@ uiwait(fig);
         c = c - bbCenter;
 
         if isempty(hGeom) || ~isvalid(hGeom)
-            coordsOut = c;
             renderGeometry();
             return;
         end
@@ -259,6 +291,25 @@ uiwait(fig);
             hGeom.ZData = c(:,3);
         else
             hGeom.Vertices = c;
+        end
+        if ~isempty(hFloor), delete(hFloor(isvalid(hFloor))); end
+        if ~isempty(hContacts), delete(hContacts(isvalid(hContacts))); end
+        hFloor = [];
+        hContacts = [];
+        if state.layFlat
+            floorZ = max(c(:,3)); % ZDir is reversed in this import preview.
+            span = max(max(c,[],1) - min(c,[],1));
+            pad = max(span * .1, eps);
+            lo = min(c,[],1) - pad;
+            hi = max(c,[],1) + pad;
+            contact = abs(c(:,3)-floorZ) <= max(span*1e-6,eps(max(1,span))*10);
+            hold(ax,'on');
+            hFloor = patch(ax, 'XData', [lo(1) hi(1) hi(1) lo(1)], ...
+                'YData', [lo(2) lo(2) hi(2) hi(2)], 'ZData', floorZ*ones(1,4), ...
+                'FaceColor', [.3 .65 .85], 'FaceAlpha', .15, 'EdgeColor', [.3 .65 .85]);
+            hContacts = scatter3(ax,c(contact,1),c(contact,2),c(contact,3), ...
+                24,[.1 .65 .25],'filled');
+            hold(ax,'off');
         end
     end
 
@@ -282,7 +333,7 @@ uiwait(fig);
             L = 1;
         end
 
-        R = state.R;
+        R = Rfinal;
         ex = (R*[L;0;0])';
         ey = (R*[0;L;0])';
         ez = (R*[0;0;L])';
