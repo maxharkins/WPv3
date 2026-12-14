@@ -1,0 +1,12 @@
+{
+  "assumed_zoom": 40,
+  "assumed_tick_interval_um": 10,
+  "um_per_pixel": 0.02047344143162893,
+  "pixels_per_10um": 488.4376685470788,
+  "fov_width_um": 41.92960805197605,
+  "inverse_zoom_coefficient_um": 1677.184322079042,
+  "dx_dy": -0.017575428670842604,
+  "fit_rms_px": 8.199770909235978,
+  "accepted_samples": 78,
+  "note": "Provisional: broad noisy bands; 10 um interval and zoom40 with same 10x objective assumed. Source untouched. Y uncalibrated."
+}

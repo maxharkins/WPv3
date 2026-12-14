@@ -1,0 +1,14 @@
+[
+  {
+    "Id": "olympus-20x-095w",
+    "Name": "Olympus XLUMPlanFl 20x/0.95 W",
+    "Coefficient_um": 820.10716804,
+    "Source": "Micrometer inverse-zoom fit, 2026-11-24"
+  },
+  {
+    "Id": "olympus-10x-030",
+    "Name": "Olympus UPlanFL N 10x/0.30",
+    "Coefficient_um": 1646.291267676838,
+    "Source": "Micrometer inverse-zoom fit, 2026-12-06; zooms 1, 2, 10, 40; user zoom-40 measurement 49.4 px/um"
+  }
+]

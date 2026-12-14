@@ -393,3 +393,9 @@ Default ScanPaths export behavior:
 ---
 
 WayPoint is designed for controlled, repeatable galvo-based fabrication and volumetric workflows. Always verify stage zero, Z limits, and power settings before execution.
+
+## Calibration
+
+Objective profiles, source measurements, power calibration and stage-to-image
+analysis are organized under [WayPoint/calibration](WayPoint/calibration/README.md).
+Both zoom conversion functions remain at the calibration root.

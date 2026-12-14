@@ -1,4 +1,7 @@
 function initializeApp(hWP)
+    % Include calibration subfolders for existing nonrecursive MATLAB paths.
+    calibrationRoot = fullfile(fileparts(fileparts(fileparts(mfilename('fullpath')))), 'calibration');
+    addpath(calibrationRoot, fullfile(calibrationRoot, 'pockels'), fullfile(calibrationRoot, 'stage'));
 
     % setup with ScanImage handles
     hWP.hSI    = evalin('base', 'hSI');

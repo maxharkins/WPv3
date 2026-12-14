@@ -1,0 +1,45 @@
+{
+  "objective": "10x",
+  "coefficient_um": 1646.291267676838,
+  "equation": "FOV_um = Coefficient_um / zoomFactor",
+  "method": "Arithmetic mean of zoom * measured field width; same method as existing 20x calibration",
+  "measurements": [
+    {
+      "zoom": 1.0,
+      "measured_fov_um": 1645.2075516421337,
+      "predicted_fov_um": 1646.291267676838,
+      "residual_um": -1.0837160347043664,
+      "residual_percent": -0.06582772173927952,
+      "um_per_pixel": 0.8033239998252606,
+      "source": "Image ruler fit"
+    },
+    {
+      "zoom": 2.0,
+      "measured_fov_um": 815.8258746991623,
+      "predicted_fov_um": 823.145633838419,
+      "residual_um": -7.319759139256689,
+      "residual_percent": -0.8892422966667324,
+      "um_per_pixel": 0.39835247788045036,
+      "source": "Image ruler fit"
+    },
+    {
+      "zoom": 10.0,
+      "measured_fov_um": 165.00061745251938,
+      "predicted_fov_um": 164.6291267676838,
+      "residual_um": 0.3714906848355781,
+      "residual_percent": 0.2256530737478835,
+      "um_per_pixel": 0.08056670774048798,
+      "source": "Image ruler fit"
+    },
+    {
+      "zoom": 40.0,
+      "measured_fov_um": 41.45748987854251,
+      "predicted_fov_um": 41.15728169192095,
+      "residual_um": 0.30020818662156046,
+      "residual_percent": 0.7294169446581561,
+      "um_per_pixel": 0.020242914979757085,
+      "source": "User: 49.4 px/um"
+    }
+  ],
+  "note": "Provisional X/ruler-axis calibration. Y unverified. No runtime objective profile changed."
+}
