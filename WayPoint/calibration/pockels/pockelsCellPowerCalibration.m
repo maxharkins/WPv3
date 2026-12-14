@@ -30,6 +30,7 @@ function PockelsCalibration = pockelsCellPowerCalibration(hSI, varargin)
 
 parser = inputParser;
 parser.addRequired('hSI');
+parser.addParameter('ObjectiveId', '', @(x) ischar(x) || isstring(x));
 parser.addParameter('MeasureFcn', []);
 parser.addParameter('PFSamples', [0.00 0.15 0.30 0.45 0.60 0.75 0.90 1.00], ...
     @(x) isnumeric(x) && isvector(x));
@@ -147,7 +148,11 @@ Pmax = D + A;
 
 PockelsCalibration = struct();
 PockelsCalibration.modelType = 'sin2';
-PockelsCalibration.ObjectiveCalibration = wpObjectiveProfile();
+if strlength(string(opts.ObjectiveId)) == 0
+    PockelsCalibration.ObjectiveCalibration = wpObjectiveProfile();
+else
+    PockelsCalibration.ObjectiveCalibration = wpObjectiveProfile(opts.ObjectiveId);
+end
 PockelsCalibration.A = A;
 PockelsCalibration.omega = omega;
 PockelsCalibration.phi = phi;
@@ -182,6 +187,8 @@ PockelsCalibration.equations = struct( ...
     'downstream_W', 'P_pc_W = A*sin(omega*Pct + phi)^2 + D', ...
     'objective_W', 'P_obj_W = (A*sin(omega*Pct + phi)^2 + D) / powerEfficiency', ...
     'objective_mW', 'P_obj_mW = 1000*(A*sin(omega*Pct + phi)^2 + D)/powerEfficiency');
+
+wpPowerCalibration(PockelsCalibration); % Reject nonphysical fallback fits before saving.
 
 visibility = 'off';
 if opts.ShowPlot

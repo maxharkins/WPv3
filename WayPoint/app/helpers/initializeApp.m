@@ -8,6 +8,12 @@ function initializeApp(hWP)
     hWP.hSICtl = evalin('base', 'hSICtl');
 
     hWP.Config = getConfig();
+    profile = wpObjectiveProfile();
+    hWP.Config.Acquisition = struct('ObjectiveId',profile.Id, ...
+        'Imaging',struct('Zoom',1.3),'Ablation',struct('Zoom',1.3), ...
+        'Scanning',struct('StartZStack','Deep'));
+    hWP.SettingsPushTool.ClickedCallback = @(~,~) wpOpenSettings(hWP);
+    hWP.SettingsPushTool.Tooltip = 'Objective, zoom and scanning settings';
     hWP.PowerCalibrationPushTool.ClickedCallback = @(~,~) handleCalibratePockelCellButton(hWP);
     hWP.PowerCalibrationPushTool.Tooltip = 'Load or measure Pockels cell power calibration';
 

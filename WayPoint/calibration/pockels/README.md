@@ -1,21 +1,47 @@
 # Pockels cell power calibration
 
-The toolbar opens the picker ported from main: five recent calibrations across
-Box/Zhang&Brown/Experiments/YYYY/YYYY-MM-DD_name/calibration, with saved plot
-previews, Browse, Load Selected and Recalibrate. New runs save MAT, metadata
-and PNG artifacts to today's experiment calibration folder.
+The toolbar picker lists five recent calibration artifacts under
+Box/Zhang&Brown/Experiments/YYYY/YYYY-MM-DD_name/calibration. It supports
+saved plot previews, Browse, Load Selected, Recalibrate, and Measure transmission.
 
-The refactored app stores the loaded calibration and path in Config and refreshes
-the objective power readout. Offline figure callers can import but cannot measure.
-Recalibration uses command-window prompts and the connected ScanImage beam.
+## Shared response and objective transmission
 
-Measurement cleanup blanks the beam on exit. Reference powers must be positive;
-objective measurement requires a separate readiness confirmation with the beam
-blanked between locations. The fit is sin-squared in both conversion directions.
+`Config.PowerCalibration.Response` holds the shared downstream sin-squared fit:
+`P_downstream_W = A*sin(omega*percent + phi)^2 + D`.
+`Config.PowerCalibration.Transmissions` holds independent records keyed by
+objective ID, with `Transmission = objectivePower_W / downstreamPower_W`,
+reference readings and measurement time. The ratio assumes the same optical
+path configuration; remeasure it if that path changes.
 
-Remaining limitations inherited from main: RMSE acceptance is recorded rather
-than enforced; imports identify the model by its tag/equation rather than fully
-validating it; objective identity is not recorded in historical calibration files. New runs
-record ObjectiveCalibration; the picker rejects a known objective mismatch and
-warns when a historical file has no objective identity.
-Recalibrate after changing objectives. The toolbox-free fit is unconstrained.
+`wpPowerAtPercent` evaluates the shared response, then applies the selected
+objective's transmission. Switching objectives retains the response and all
+loaded transmission records. Without matching transmission, downstream power
+remains calculable and objective power is unavailable. No scan command is changed.
+
+Recalibrate retains the existing combined workflow: measure transmission, then
+sweep downstream command percentages. Measure transmission performs only the
+two reference measurements for the selected lens and preserves the response.
+Both require explicit readiness prompts; cleanup commands zero power on exit.
+New transmission-only MAT files contain a `TransmissionRecord` with raw readings.
+Combined runs retain the historical MAT schema, metadata log and PNG for compatibility.
+
+Imports validate finite physical fit coefficients rather than trusting a model
+label or saved conversion function. Historical combined files contribute a shared
+response and, when objective identity is recorded, that objective's transmission.
+Unidentified historical files contribute only the response. A file for another
+objective is accepted: its response is shared and its transmission is retained
+under the recorded objective, never applied to the current lens by default.
+Load the desired response file and any additional transmission files each session.
+
+RMSE acceptance is recorded rather than enforced. The toolbox-free fitting
+fallback is unconstrained, but nonphysical coefficients are rejected before saving and on import.
+This code does not verify the physically installed objective or optical path.
+
+## Acquisition settings
+
+SettingsPushTool opens a single session-only settings window backed by
+`Config.Acquisition`: objective ID, independent imaging and ablation zooms (both
+initially 1.3), and scanning start Z stack (Deep/Superficial). Objective selection
+updates the power readout using the matching transmission. It does not change
+MATLAB's global objective preference. Zoom, FOV, galvo bounds, mosaic acquisition,
+and scanning Z order are not connected to execution yet.

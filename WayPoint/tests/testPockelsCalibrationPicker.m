@@ -11,7 +11,7 @@ function testPockelsCalibrationPicker()
     clickPicker(parent,false);
     for day=1:7
         out=fullfile(experiments,'2026',sprintf('2026-12-%02d_test',day),'calibration');mkdir(out);
-        PockelsCalibration=struct('modelType','sin2','percentToPowerObjective_mW',@(pct)2*pct); %#ok<NASGU>
+        PockelsCalibration=struct('modelType','sin2','A',1,'omega',pi/200,'phi',0,'D',0,'percentToPowerObjective_mW',@(pct)2*pct); %#ok<NASGU>
         save(fullfile(out,sprintf('pockels_calibration_202612%02d_120000.mat',day)),'PockelsCalibration');
     end
     [paths,labels]=wpRecentPockelsCalibrations(experiments);

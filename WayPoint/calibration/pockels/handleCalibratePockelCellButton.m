@@ -12,6 +12,10 @@ if ~isempty(labFolder)
 end
 offline = isgraphics(app, 'figure');
 if offline, parent = app; else, parent = app.UIFigure; end
+objective = wpObjectiveProfile();
+if ~offline && isfield(app.Config,'Acquisition')
+    objective = wpObjectiveProfile(app.Config.Acquisition.ObjectiveId);
+end
 [userChoice, cal, selectedPath] = chooseCalibration(parent, experimentsRoot, offline);
 if offline
     if userChoice == "import", setappdata(parent, 'PockelsCalibration', cal); end
@@ -20,22 +24,24 @@ end
 switch userChoice
     case "import"
         fprintf('[WP] Importing selected calibration: %s\n', selectedPath);
+    case "transmission"
+        ctx = wpEnsureDailyExperimentFolder('Create', true);
+        cal = wpMeasureObjectiveTransmission(app.hSI, objective.Id, ctx.subdirs.calibration);
     case "recalibrate"
         ctx = wpEnsureDailyExperimentFolder('Create', true);
         cal = pockelsCellPowerCalibration(app.hSI, ...
-            'SaveDir', ctx.subdirs.calibration, 'ShowPlot', true);
+            'SaveDir', ctx.subdirs.calibration, 'ShowPlot', true, 'ObjectiveId', objective.Id);
     otherwise
         fprintf('[WP] Calibration cancelled by user.\n');
         return;
 end
 
-if ~isSinSquaredCalibration(cal)
-    error(['Loaded calibration is not sin^2-compatible. ' ...
-           'Run a fresh calibration with the updated sin^2 model.']);
-end
+wpPowerCalibration(cal);
 
 if isprop(app, 'Config') && ~isprop(app, 'Settings')
-    app.Config.PockelsCalibration = cal;
+    previous = [];
+    if isfield(app.Config,'PowerCalibration'), previous=app.Config.PowerCalibration; end
+    app.Config.PowerCalibration = wpPowerCalibration(cal,previous);
     if userChoice == "import"
         app.Config.PockelsCalibrationPath = selectedPath;
     elseif isfield(cal, 'paths') && isfield(cal.paths, 'mat')
@@ -79,7 +85,7 @@ selectedPath = '';
 paths = recentPaths;
 
 parentPosition = parent.Position;
-dialogSize = [720 308];
+dialogSize = [720 345];
 dialogPosition = [parentPosition(1:2) + (parentPosition(3:4) - dialogSize)/2, dialogSize];
 dialog = uifigure('Name', 'Pockels Calibration', 'WindowStyle', 'modal', ...
     'Position', dialogPosition, 'Resize', 'off', 'Visible', 'off', ...
@@ -88,7 +94,7 @@ cleanup = onCleanup(@() closePicker(dialog));
 
 layout = uigridlayout(dialog, [4 2]);
 layout.Padding = [14 12 14 12];
-layout.RowHeight = {22, 124, 62, '1x'};
+layout.RowHeight = {22, 124, 96, '1x'};
 layout.ColumnWidth = {320, '1x'};
 layout.RowSpacing = 6;
 layout.ColumnSpacing = 14;
@@ -110,9 +116,9 @@ previewStatus = uilabel(layout, 'HorizontalAlignment', 'center', 'WordWrap', 'on
 previewStatus.Layout.Row = [1 4];
 previewStatus.Layout.Column = 2;
 
-actions = uigridlayout(layout, [2 2]);
+actions = uigridlayout(layout, [3 2]);
 actions.Padding = [0 0 0 0];
-actions.RowHeight = {28, 28};
+actions.RowHeight = {28, 28, 28};
 actions.RowSpacing = 6;
 actions.ColumnSpacing = 8;
 actions.BackgroundColor = layout.BackgroundColor;
@@ -124,7 +130,14 @@ loadButton = uibutton(actions, 'Text', 'Load Selected', 'FontWeight', 'bold', ..
     'BackgroundColor', [0.14 0.35 0.75], 'FontColor', [1 1 1], 'ButtonPushedFcn', @loadSelected);
 uibutton(actions, 'Text', 'Cancel', 'ButtonPushedFcn', @(~,~) delete(dialog));
 recalibrateButton = uibutton(actions, 'Text', 'Recalibrate', 'ButtonPushedFcn', @recalibrate);
-if offline, recalibrateButton.Enable = 'off'; end
+recalibrateButton.Tooltip='Measure objective transmission and repeat the shared downstream response sweep.';
+transmissionButton=uibutton(actions,'Text','Measure transmission', ...
+    'ButtonPushedFcn',@transmission);
+transmissionButton.Tooltip='Measure the selected objective without repeating the downstream response sweep.';
+if offline
+    recalibrateButton.Enable = 'off';
+    transmissionButton.Enable = 'off';
+end
 
 if isempty(paths)
     list.Items = {'No saved calibrations found'};
@@ -205,18 +218,17 @@ uiwait(dialog);
             uialert(dialog, sprintf('%s\n\n%s', file, ME.message), 'Invalid Calibration File');
             return;
         end
-        if ~isfield(cal, 'ObjectiveCalibration')
-            warning('WPCal:UnknownObjective', 'This calibration does not record its objective. Verify that it matches the installed lens.');
-        else
-            current = wpObjectiveProfile();
-            if ~strcmp(cal.ObjectiveCalibration.Id, current.Id)
-                uialert(dialog, sprintf('This calibration is for %s. The selected objective is %s.', ...
-                    cal.ObjectiveCalibration.Name, current.Name), 'Objective mismatch');
-                return;
-            end
+        if ~isfield(cal, 'ObjectiveCalibration') && ~isfield(cal,'TransmissionRecord')
+            warning('WPCal:UnknownObjective', ...
+                'Imported downstream response only; transmission has no objective identity.');
         end
         selectedPath = file;
         choice = "import";
+        delete(dialog);
+    end
+
+    function transmission(~,~)
+        choice = "transmission";
         delete(dialog);
     end
 
@@ -243,27 +255,5 @@ if ~isfield(S, 'PockelsCalibration')
 end
 
 cal = S.PockelsCalibration;
-if ~isSinSquaredCalibration(cal)
-    error('Calibration model is not sin^2-compatible.');
-end
-end
-
-function tf = isSinSquaredCalibration(cal)
-tf = false;
-if ~isstruct(cal) || ~isscalar(cal)
-    return;
-end
-
-if isfield(cal, 'modelType')
-    modelType = lower(strtrim(char(string(cal.modelType))));
-    if strcmp(modelType, 'sin2') || strcmp(modelType, 'sin^2')
-        tf = true;
-        return;
-    end
-end
-
-if isfield(cal, 'equations') && isstruct(cal.equations) && isfield(cal.equations, 'downstream_W')
-    eqDownstream = lower(strtrim(char(string(cal.equations.downstream_W))));
-    tf = contains(eqDownstream, 'sin(') && contains(eqDownstream, '^2');
-end
+wpPowerCalibration(cal); % Validate coefficients and identified transmission.
 end
