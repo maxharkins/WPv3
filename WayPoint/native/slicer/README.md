@@ -19,13 +19,13 @@ ctest --test-dir WayPoint/native/slicer/build --output-on-failure
 
 ## MATLAB
 
-Quantize a mesh into occupied grid regions represented by merged rectangles:
+The existing function signature is unchanged:
 
 ```matlab
-quantizeSTLVolume(stlPath, outPath, resXY_um, resZ_um)
-[quantization, cleanup] = quantize3DObject(object);
-header = readQuantizedRectangles(quantization.FilePath);
-readQuantizedRectangles(quantization.FilePath, @consumeLayer);
+sliceSTLVolume(stlPath, outPath, resXY_um, resZ_um)
+[slices, cleanup] = slice3DObject(object);
+header = readSliceRectangles(slices.FilePath);
+readSliceRectangles(slices.FilePath, @consumeLayer);
 
 function consumeLayer(layer, rectangles)
     % rectangles: Nx4 uint64 [x_start y_start width height], zero-based pixels.
@@ -33,9 +33,9 @@ function consumeLayer(layer, rectangles)
 end
 ```
 
-Keep the cleanup handle alive, or register it with the scene. `quantize3DObject`
+Keep the cleanup handle alive, or register it with the scene. `slice3DObject`
 creates `rectangles.wpr` and returns its metadata. Old `.wps` mask files are still
-read with `readPackedQuantizationMasks`; the new rectangle format is intentionally
+read with `readPackedSliceMasks`; the new rectangle format is intentionally
 separate. The Slice button is not wired by this backend change.
 
 ## Command line

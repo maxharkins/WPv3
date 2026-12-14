@@ -24,7 +24,7 @@ Input layer order is preserved, and volume Z values must be unique.
 
 ```matlab
 plan = getScanPlan([0 0 250 80],100,20,'extrusion',[0 2 4]);
-plan = getScanPlan(object.Quantization,100,20,'volume');
+plan = getScanPlan(object.Slices,100,20,'volume');
 plan = getScanPlan([0 0 250 80],100,20,'mosaic-stack',[0 2 4]);
 ```
 

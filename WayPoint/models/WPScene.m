@@ -5,12 +5,12 @@ classdef WPScene < handle
     end
 
     properties (Access = private)
-        QuantizationCleanups
+        SliceCleanups
     end
 
     methods
         function obj = WPScene(objects)
-            obj.QuantizationCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
+            obj.SliceCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
             % ------------------------------------------------------------
             % Create an empty scene or populate it with existing objects
             % ------------------------------------------------------------
@@ -81,8 +81,8 @@ classdef WPScene < handle
             end
             copy = source;
             copy.ID = char(java.util.UUID.randomUUID());
-            copy.Quantization = [];
-            copy.QuantizationDirty = true;
+            copy.Slices = [];
+            copy.SlicesDirty = true;
             baseName = [char(copy.Name), ' copy'];
             copy.Name = baseName;
             names = cellfun(@(o)char(o.Name), obj.hObjects, 'UniformOutput', false);
@@ -127,13 +127,13 @@ classdef WPScene < handle
 
         function setScanSettings(obj, index, settings)
             % ------------------------------------------------------------
-            % Validate before saving; only quantization resolution changes invalidate masks
+            % Validate before saving; only slicing changes invalidate masks
             % ------------------------------------------------------------
             settings = WPScene.normalizeScanSettings(settings);
             previous = obj.getScanSettings(index);
             if settings.slice_xy_resolution_um ~= previous.slice_xy_resolution_um || ...
                     settings.slice_z_resolution_um ~= previous.slice_z_resolution_um
-                obj.hObjects{index}.QuantizationDirty = true;
+                obj.hObjects{index}.SlicesDirty = true;
             end
             obj.hObjects{index}.ScanSettings = settings;
         end
@@ -152,62 +152,62 @@ classdef WPScene < handle
             index = targetIndex;
         end
 
-        function setObjectQuantization(obj, index, quantization, cleanup)
+        function setObjectSlices(obj, index, slices, cleanup)
             % ------------------------------------------------------------
-            % Accept results from the caller; this method does not quantize
+            % Accept results from the caller; this method does not slice
             % ------------------------------------------------------------
             id = obj.objectID(index);
-            if ~isstruct(quantization) || ~isscalar(quantization) || ~isfield(quantization, 'FilePath')
-                error('WPScene:Quantization', 'Quantization must be a scalar struct containing FilePath and any metadata.');
+            if ~isstruct(slices) || ~isscalar(slices) || ~isfield(slices, 'FilePath')
+                error('WPScene:Slices', 'Slices must be a scalar struct containing FilePath and any metadata.');
             end
-            validateattributes(quantization.FilePath, {'char','string'}, {'scalartext','nonempty'});
-            if ~isfile(quantization.FilePath)
-                error('WPScene:QuantizationFile', 'The quantization file does not exist.');
+            validateattributes(slices.FilePath, {'char','string'}, {'scalartext','nonempty'});
+            if ~isfile(slices.FilePath)
+                error('WPScene:SliceFile', 'The slice file does not exist.');
             end
             if ~isa(cleanup, 'onCleanup') || ~isscalar(cleanup)
-                error('WPScene:QuantizationCleanup', 'Supply the onCleanup handle that owns these temporary files.');
+                error('WPScene:SliceCleanup', 'Supply the onCleanup handle that owns these temporary files.');
             end
-            if ~isa(obj.QuantizationCleanups, 'containers.Map')
-                obj.QuantizationCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
+            if ~isa(obj.SliceCleanups, 'containers.Map')
+                obj.SliceCleanups = containers.Map('KeyType', 'char', 'ValueType', 'any');
             end
             % Replacing a key releases the previous job's cleanup handle.
-            obj.QuantizationCleanups(id) = cleanup;
-            obj.hObjects{index}.Quantization = quantization;
-            obj.hObjects{index}.QuantizationDirty = false;
+            obj.SliceCleanups(id) = cleanup;
+            obj.hObjects{index}.Slices = slices;
+            obj.hObjects{index}.SlicesDirty = false;
         end
 
-        function clearObjectQuantization(obj, index)
+        function clearObjectSlices(obj, index)
             % ------------------------------------------------------------
-            % Release only this object's quantization resources
+            % Release only this object's slice resources
             % ------------------------------------------------------------
             id = obj.objectID(index);
-            obj.hObjects{index}.Quantization = [];
-            obj.hObjects{index}.QuantizationDirty = true;
-            if isa(obj.QuantizationCleanups, 'containers.Map') && isKey(obj.QuantizationCleanups, id)
-                remove(obj.QuantizationCleanups, id);
+            obj.hObjects{index}.Slices = [];
+            obj.hObjects{index}.SlicesDirty = true;
+            if isa(obj.SliceCleanups, 'containers.Map') && isKey(obj.SliceCleanups, id)
+                remove(obj.SliceCleanups, id);
             end
         end
 
         function removeObject(obj, index)
-            obj.clearObjectQuantization(index);
+            obj.clearObjectSlices(index);
             obj.hObjects(index) = [];
         end
 
-        function cleanupQuantizations(obj)
+        function cleanupSlices(obj)
             % ------------------------------------------------------------
             % Release all owned jobs on app close or scene destruction
             % ------------------------------------------------------------
-            if isa(obj.QuantizationCleanups, 'containers.Map') && obj.QuantizationCleanups.Count > 0
-                remove(obj.QuantizationCleanups, keys(obj.QuantizationCleanups));
+            if isa(obj.SliceCleanups, 'containers.Map') && obj.SliceCleanups.Count > 0
+                remove(obj.SliceCleanups, keys(obj.SliceCleanups));
             end
             for i = 1:numel(obj.hObjects)
-                obj.hObjects{i}.Quantization = [];
-                obj.hObjects{i}.QuantizationDirty = true;
+                obj.hObjects{i}.Slices = [];
+                obj.hObjects{i}.SlicesDirty = true;
             end
         end
 
         function delete(obj)
-            obj.cleanupQuantizations();
+            obj.cleanupSlices();
         end
     end
 
@@ -283,8 +283,8 @@ classdef WPScene < handle
                 'SourcePath', '', ...
                 'ID', char(java.util.UUID.randomUUID()), ...
                 'ScanSettings', WPScene.defaultScanSettings(), ...
-                'QuantizationDirty', true, ...
-                'Quantization', [] ...
+                'SlicesDirty', true, ...
+                'Slices', [] ...
                 );
 
             % ------------------------------------------------------------

@@ -1,7 +1,7 @@
-function quantizeSTLVolume(stlPath, outPath, resXY_um, resZ_um)
-    exe = findQuantizerExecutable();
+function sliceSTLVolume(stlPath, outPath, resXY_um, resZ_um)
+    exe = findSlicerExecutable();
 
-    % C++ volume quantizer
+    % C++ slicer
     cmd = sprintf( ...
         '"%s" "%s" --xy %.17g --z %.17g --backend auto --out "%s"', ...
         exe, stlPath, resXY_um, resZ_um, outPath);
@@ -9,7 +9,7 @@ function quantizeSTLVolume(stlPath, outPath, resXY_um, resZ_um)
     [status, message] = system([cmd ' 2>&1']);
     
     if status ~= 0
-        error('WPQuantizer:Failed', '%s', message);
+        error('WPSlicer:Failed', '%s', message);
     end
 
 end

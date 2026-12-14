@@ -1,17 +1,16 @@
-function [quantization, cleanup] = quantize3DObject(object)
-%QUANTIZE3DOBJECT Sample mesh occupancy and encode it as merged rectangles.
+function [slices, cleanup] = slice3DObject(object)
 
     % Validate mesh geometry
     if ~object.is3DBase || isempty(object.Faces)
-        error('WPQuantizer:Geometry', ...
-            'This quantizer requires a 3D triangle mesh.');
+        error('WPSlicer:Geometry', ...
+            'This slicer requires a 3D triangle mesh.');
     end
 
     % Create an isolated temporary folder
     jobDir = tempname(tempdir);
     [ok, message] = mkdir(jobDir);
     if ~ok
-        error('WPQuantizer:TempDir', '%s', message);
+        error('WPSlicer:TempDir', '%s', message);
     end
 
     cleanup = onCleanup(@() removeJobFolder(jobDir));
@@ -21,13 +20,13 @@ function [quantization, cleanup] = quantize3DObject(object)
     outPath = fullfile(jobDir, 'rectangles.wpr');
 
     settings = object.ScanSettings;
-    quantizeSTLVolume(stlPath, outPath, ...
+    sliceSTLVolume(stlPath, outPath, ...
         settings.slice_xy_resolution_um, ...
         settings.slice_z_resolution_um);
 
-    quantization = struct( ...
+    slices = struct( ...
         'FilePath', outPath, ...
-        'Header', readQuantizedRectangles(outPath));
+        'Header', readSliceRectangles(outPath));
 
     delete(stlPath);
 end

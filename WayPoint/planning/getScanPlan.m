@@ -11,8 +11,8 @@ function plan = getScanPlan(geometry, fieldSize, overlap, scanType, zLevels, sta
     scanType=validatestring(scanType,{'extrusion','volume','mosaic','mosaic-stack'});
     layers=struct('Z',{},'Rectangles',{});
     if isstruct(geometry)&&isscalar(geometry)&&isfield(geometry,'FilePath')
-        header=readQuantizedRectangles(geometry.FilePath);
-        readQuantizedRectangles(geometry.FilePath,@consumeLayer);
+        header=readSliceRectangles(geometry.FilePath);
+        readSliceRectangles(geometry.FilePath,@consumeLayer);
     elseif isstruct(geometry)
         if ~all(isfield(geometry,{'Z','Rectangles'}))
             error('WPPlan:Layers','Layers need Z and Rectangles fields.');

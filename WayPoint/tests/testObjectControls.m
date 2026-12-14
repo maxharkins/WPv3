@@ -36,16 +36,16 @@ function testObjectControls()
     assert(isequal(scene.hObjects{1}.ScanSettings, defaults));
     assert(numel(fieldnames(defaults)) == 7);
     values = [120,25,.6,2,.5,.75,15];
-    scene.hObjects{1}.QuantizationDirty = false;
+    scene.hObjects{1}.SlicesDirty = false;
     for i = 1:size(fields,1)
         control = app.(fields{i,2});
         control.Value = values(i);
         control.ValueChangedFcn(control, []);
         assert(scene.hObjects{1}.ScanSettings.(fields{i,1}) == values(i));
         assert(isequal(scene.hObjects{2}.ScanSettings, defaults));
-        if i <= 4, assert(~scene.hObjects{1}.QuantizationDirty); end
+        if i <= 4, assert(~scene.hObjects{1}.SlicesDirty); end
     end
-    assert(scene.hObjects{1}.QuantizationDirty);
+    assert(scene.hObjects{1}.SlicesDirty);
     select(2);
     for i = 1:size(fields,1),assert(app.(fields{i,2}).Value == defaults.(fields{i,1}));end
     select(1);
