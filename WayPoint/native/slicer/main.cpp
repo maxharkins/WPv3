@@ -1,4 +1,4 @@
-#include "slicer.hpp"
+#include "volume.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -24,12 +24,12 @@ double positiveReal(const std::string& s) {
     return v;
 }
 void usage() {
-    std::cout<<"wpslicer model.stl --xy <um> --z <um> --out masks.wps\n"
-      "  --backend auto|cpu|gpu   Default: auto (tries GPU, restarts on CPU if unavailable)\n"
-      "  --tile <pixels>         Default: 4096\n"
-      "  --batch <layers>        Default: 64 (limited by memory budget)\n"
-      "  --memory-mb <MiB>       Default: 256 (working mask buffers, excludes mesh/driver)\n"
-      "  --dry-run               Print dimensions and packed size without slicing\n"
+    std::cout<<"wpslicer model.stl --xy <um> --z <um> --out slices.wpr\n"
+      "  --backend auto|cpu|gpu|nanocpu   Default: auto (NanoVDB CPU; CUDA adapter reserved)\n"
+      "  --tile <pixels>         Legacy option; ignored for rectangle output\n"
+      "  --batch <layers>        Legacy option; reserved for CUDA batches\n"
+      "  --memory-mb <MiB>       Legacy option; does not bound CPU conversion memory\n"
+      "  --dry-run               Print sampling-grid dimensions without slicing\n"
       "Coordinates must already be in microns. Samples use voxel centers.\n";
 }
 }
@@ -51,53 +51,32 @@ int main(int argc,char** argv) {
             else if(key=="--memory-mb")c.memory=wp::checkedMul(positiveInt(v),1024*1024);
             else throw std::runtime_error("Unknown option: "+key);
         }
-        if(backend!="auto"&&backend!="cpu"&&backend!="gpu")throw std::runtime_error("Backend must be auto, cpu, or gpu");
+        if(backend!="auto"&&backend!="cpu"&&backend!="gpu"&&backend!="nanocpu")throw std::runtime_error("Backend must be auto, cpu, nanocpu, or gpu");
         if(output.empty()&&!dry)throw std::runtime_error("--out is required");
         auto mesh=wp::readSTL(input);auto grid=wp::makeGrid(mesh,c);
-        std::cerr<<"Triangles: "<<mesh.triangles.size()<<"; grid: "<<grid.nx<<" x "<<grid.ny<<" x "<<grid.nz
-          <<"; batch: "<<wp::batchSize(grid,c)<<"; untiled packed bytes: "
-          <<wp::checkedMul(wp::checkedMul(((grid.nx-1)/32+1),grid.ny),wp::checkedMul(grid.nz,4))<<"\n";
+        std::cerr<<"Triangles: "<<mesh.triangles.size()<<"; grid: "<<grid.nx<<" x "<<grid.ny<<" x "<<grid.nz<<"\n";
         if(dry)return 0;
         if(std::filesystem::exists(output))throw std::runtime_error("Output exists; choose a new --out path");
         partial=output+".partial";
         if(std::filesystem::exists(partial))throw std::runtime_error("Partial output exists; remove it or choose a new --out path");
-        std::ofstream out;uint64_t records=0;bool gpuUsed=false;
         auto start=std::chrono::steady_clock::now();
-        auto reset=[&]{
-            out.close();out.clear();out.open(partial,std::ios::binary|std::ios::trunc);
-            if(!out)throw std::runtime_error("Cannot create output: "+partial.string());
-            ownsPartial=true;
-            out.exceptions(std::ios::badbit|std::ios::failbit);records=0;
-            out.write("WPSMASK1",8);integer(out,1,4);integer(out,0,4);
-            integer(out,grid.nx);integer(out,grid.ny);integer(out,grid.nz);
-            integer(out,c.tile);integer(out,wp::batchSize(grid,c));
-            real(out,grid.origin.x);real(out,grid.origin.y);real(out,grid.origin.z);real(out,grid.xy);real(out,grid.dz);
-        };
-        reset();
-        wp::Sink sink=[&](const wp::Job& j,const std::vector<uint32_t>& words){
-            integer(out,j.x);integer(out,j.y);integer(out,j.z);integer(out,j.width);integer(out,j.height);integer(out,j.layers);integer(out,j.wordsPerRow());
-            // Explicit little-endian serialization (works on any CPU endianness).
-            const uint16_t one=1;
-            if(*reinterpret_cast<const unsigned char*>(&one))out.write(reinterpret_cast<const char*>(words.data()),std::streamsize(words.size()*4));
-            else for(auto word:words)integer(out,word,4);
-            if(++records%100==0)std::cerr<<"Wrote "<<records<<" tile batches\n";
-        };
-        if(backend!="cpu") {
-#ifdef WP_ENABLE_GPU
-            try{wp::sliceGPU(mesh,grid,c,sink);gpuUsed=true;}
-            catch(const std::exception& e){
-                if(backend=="gpu")throw;
-                std::cerr<<"GPU unavailable/failed: "<<e.what()<<"; restarting with CPU reference backend\n";reset();
-            }
-#else
-            if(backend=="gpu")throw std::runtime_error("Built without GPU support");
-            std::cerr<<"Built without GPU support; using CPU reference backend\n";
-#endif
-        }
-        if(!gpuUsed)wp::jobs(mesh,grid,c,[&](const wp::Job& j){sink(j,wp::sliceCPU(mesh,grid,j));});
+        auto volume=wp::createVolume(mesh,grid,backend);
+        std::ofstream out(partial,std::ios::binary|std::ios::trunc);
+        if(!out)throw std::runtime_error("Cannot create output");
+        ownsPartial=true;out.exceptions(std::ios::badbit|std::ios::failbit);
+        out.write("WPSRECT1",8);integer(out,1,4);integer(out,0,4);
+        integer(out,grid.nx);integer(out,grid.ny);integer(out,grid.nz);
+        real(out,grid.origin.x);real(out,grid.origin.y);real(out,grid.origin.z);real(out,grid.xy);real(out,grid.dz);
+        uint64_t records=0,total=0;
+        wp::extractRectangles(*volume,grid,[&](uint64_t layer,const std::vector<wp::Rectangle>& rects){
+            integer(out,layer);integer(out,rects.size());
+            for(auto r:rects){integer(out,r.x);integer(out,r.y);integer(out,r.width);integer(out,r.height);}
+            ++records;total+=rects.size();
+            if(records%100==0)std::cerr<<records<<" / "<<grid.nz<<" layers\n";
+        });
         out.close();std::filesystem::rename(partial,output);partial.clear();
         auto seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-        std::cerr<<"Wrote "<<records<<" batches to "<<output<<" in "<<std::setprecision(5)<<seconds<<" s ("<<(gpuUsed?"GPU":"CPU")<<")\n";
+        std::cerr<<"Backend: "<<volume->name()<<"; "<<records<<" layers; "<<total<<" rectangles; "<<seconds<<" s\n";
         return 0;
     } catch(const std::exception& e) {
         if(ownsPartial&&!partial.empty()){std::error_code ignored;std::filesystem::remove(partial,ignored);}

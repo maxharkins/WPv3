@@ -33,6 +33,9 @@ Grid makeGrid(const Mesh&, const Config&);
 uint32_t batchSize(const Grid&, const Config&);
 void jobs(const Mesh&, const Grid&, const Config&, const std::function<void(const Job&)>&);
 std::vector<uint32_t> sliceCPU(const Mesh&, const Grid&, const Job&);
+#ifdef WP_ENABLE_NANOVDB_CPU
+void sliceNanoCPU(const Mesh&, const Grid&, const Config&, const Sink&);
+#endif
 #ifdef WP_ENABLE_GPU
 // Context, mesh upload, and PBO queue live for the entire run.
 void sliceGPU(const Mesh&, const Grid&, const Config&, const Sink&);

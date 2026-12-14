@@ -1,171 +1,120 @@
-# WayPoint native STL mask slicer
+# WayPoint NanoVDB rectangle slicer
 
-C++17 command-line slicer for **filled binary masks**, with an OpenGL 4.1 GPU
-backend and a portable double-precision CPU reference backend. The input STL's
-coordinates are already in **microns**. This produces masks, not the contour
-scan paths returned by `sliceTriangulationToScanPaths.m`.
+The default `auto` and `cpu` backends build a sparse signed volume on the CPU
+with OpenVDB, convert it to NanoVDB, traverse uniform X spans, and merge identical
+filled row runs across adjacent Y rows. No full binary mask is allocated or
+written. Mesh conversion is CPU-based on the Mac. The legacy OpenGL source is
+retained for reference but is not selected by this pipeline.
 
-## Build on macOS
+## Build on Mac
 
-Requires Xcode command-line tools and CMake. No third-party GPU dependencies on Mac.
-
-```sh
-cmake -S WayPoint/native/slicer -B build/slicer -DCMAKE_BUILD_TYPE=Release
-cmake --build build/slicer --parallel
-ctest --test-dir build/slicer --output-on-failure
-```
-
-## Build on Windows (PC)
-
-Requires Visual Studio 2022 C++ tools, CMake, and OpenGL 4.1-capable vendor GPU
-drivers. Install the GPU dependencies with [vcpkg](https://github.com/microsoft/vcpkg):
-
-```powershell
-vcpkg install glew:x64-windows glfw3:x64-windows
-cmake -S WayPoint/native/slicer -B build/slicer -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-cmake --build build/slicer --config Release --parallel
-ctest --test-dir build/slicer -C Release --output-on-failure
-```
-
-The executable is `build/slicer/Release/wpslicer.exe`. vcpkg's app-local deployment
-normally places required DLLs beside it; retain those DLLs when moving the exe.
-For a dependency-free CPU build on either OS, configure with `-DWP_ENABLE_GPU=OFF`.
-The Windows build configuration is provided but has not been executed on this Mac.
-
-## Run
+Requires CMake, Xcode command-line tools, and OpenVDB/NanoVDB headers (tested with
+Homebrew OpenVDB 14.0.0):
 
 ```sh
-build/slicer/wpslicer model.stl --xy 0.2 --z 0.5 --out model.wps
+brew install openvdb
+cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -DCMAKE_BUILD_TYPE=Release -DWP_ENABLE_NANOVDB_CPU=ON -DWP_ENABLE_GPU=OFF -DWP_TEST_GPU=OFF
+cmake --build WayPoint/native/slicer/build --parallel
+ctest --test-dir WayPoint/native/slicer/build --output-on-failure
 ```
 
-Windows equivalent:
+## MATLAB
 
-```powershell
-.\build\slicer\Release\wpslicer.exe model.stl --xy 0.2 --z 0.5 --out model.wps
-```
-
-Useful options:
-
-- `--backend gpu`: require GPU; report failures instead of falling back.
-- `--backend cpu`: use the CPU reference implementation.
-- `--backend auto`: default; try GPU, then restart the output with CPU on failure.
-- `--tile 4096`: maximum XY tile side in pixels. Tiles can exceed the overall
-  texture-size limit because each is processed independently; each individual
-  packed texture must still fit the device's limits.
-- `--batch 64`: requested Z layers per batch. 128 is also supported when device
-  limits and the working-buffer budget permit it.
-- `--memory-mb 256`: target budget for one packed texture, two PBOs, and one CPU
-  staging copy. Batch size is reduced to fit. Mesh data, candidate indices,
-  driver allocations, output, and OS memory are additional costs.
-- `--dry-run`: report dimensions, effective batch size, and untiled packed bytes.
-  Use this before extremely fine jobs; output can still be enormous at 1 bit/pixel.
-
-An existing output or `.partial` is preserved and causes an error. A successful
-run renames its completed `.partial` file into place. Only one writer should use
-a particular output path at a time. Progress is printed every 100 tile batches.
-
-## Sampling and geometry rules
-
-- Grid origin is the STL's minimum XYZ; original world coordinates are retained
-  in the file header. No scaling, rotation, or recentering is applied.
-- Grid dimensions are `ceil((max-min)/spacing)`.
-- Pixel `(x,y)` on layer `z` samples `origin + ([x+.5,y+.5]*xy, (z+.5)*dz)`.
-  A final padded sample can therefore lie beyond the mesh and be empty.
-- Triangle/plane and scanline crossings use half-open intervals to count shared
-  edges once. Boundary-coincident samples follow that parity rule.
-- Meshes should be closed, watertight, and non-self-intersecting. STL normals and
-  winding are not used. Even/odd fill supports cavities and disconnected solids;
-  overlapping nested solids use XOR/parity semantics, not a boolean union.
-  The parser checks format and finite vertices, **not mesh manifoldness**.
-- CPU geometry uses doubles. GPU vertices are origin-rebased floats. GPU mode
-  rejects extents above 2^20 sample spacings per axis; CPU mode remains available
-  for finer grids. This policy limits floating-point error but does not eliminate
-  CPU/GPU differences at samples arbitrarily close to a boundary. For precision-
-  critical jobs, compare CPU results for representative slices.
-
-## GPU implementation
-
-1. Create a native offscreen CGL context on Mac, or an invisible GLFW context on
-   Windows/Linux. No visible window is needed. Windows/Linux require a usable
-   graphics session and drivers; CPU mode does not.
-2. Upload all triangle vertices **once** into a texture buffer. This is a GPU
-   geometry buffer rather than a conventional vertex-drawing VBO.
-3. Sweep Z batches using sorted triangle Z bounds, then filter candidate triangle
-   IDs by tile Y and the +X parity-ray domain. Only index lists are updated.
-   Triangles strictly to the right of a tile cannot be discarded: their parity
-   crossings determine whether its pixels are inside the solid.
-4. Draw one instanced fullscreen triangle per slice in **one draw call per
-   batch**. A geometry shader assigns `gl_Layer` into an FBO-backed
-   `GL_TEXTURE_2D_ARRAY`.
-5. Each fragment computes a complete **32-pixel word**, XORing half-open mesh
-   cross-section crossings. The target is `GL_R32UI`; there is no intermediate
-   grayscale volume or separate packing pass.
-6. Transfer the entire packed array using one `glGetTexImage` into a PBO.
-   Two PBOs and fences allow rendering/transfers to queue before CPU consumption.
-   This overlaps work when the driver/hardware can do so; it cannot guarantee
-   asynchronous execution or remove disk bandwidth costs.
-
-This is a correctness-tested implementation, not a measured speed claim. The
-fragment workload still scales with candidate triangles times packed pixels;
-large dense meshes can need a BVH or finer spatial acceleration. This is not a
-triangle-rasterization/stencil slicer and should be benchmarked on your meshes.
-
-## Read from MATLAB
-
-Add `WayPoint/geometry/slicing` to the MATLAB path:
+The existing function signature is unchanged:
 
 ```matlab
-header = readPackedSliceMasks('model.wps'); % metadata only
-readPackedSliceMasks('model.wps', @consumeTile);
+sliceSTLVolume(stlPath, outPath, resXY_um, resZ_um)
+[slices, cleanup] = slice3DObject(object);
+header = readSliceRectangles(slices.FilePath);
+readSliceRectangles(slices.FilePath, @consumeLayer);
 
-function consumeTile(tile, words)
-    % words: uint32 [ceil(tileWidth/32), tileHeight, layerCount]
-    % tile.OriginPixel: zero-based [x y z]; tile.Size: [width height layers].
-    % For local pixel x (zero-based), row y, layer z:
-    x = 0; y = 1; z = 1;
-    occupied = bitget(words(floor(x/32)+1, y, z), mod(x,32)+1);
+function consumeLayer(layer, rectangles)
+    % rectangles: Nx4 uint64 [x_start y_start width height], zero-based pixels.
+    % layer.Index: zero-based Z index. layer.Z_um: physical sampling Z.
 end
 ```
 
-The importer/app callbacks are not changed to run this automatically. The reader
-streams one tile batch at a time and does not allocate the full volume.
+Keep the cleanup handle alive, or register it with the scene. `slice3DObject`
+creates `rectangles.wpr` and returns its metadata. Old `.wps` mask files are still
+read with `readPackedSliceMasks`; the new rectangle format is intentionally
+separate. The Slice button is not wired by this backend change.
 
-## File format (`.wps`, version 1)
-
-All numbers are little-endian. Rows increase in +Y; layers increase in +Z.
-
-| Header field | Encoding |
-| --- | --- |
-| Magic | 8 bytes `WPSMASK1` |
-| Version, reserved flags | 2 × uint32 (`1`, `0`) |
-| NX, NY, NZ, tile side, effective batch size | 5 × uint64 |
-| Origin X, Y, Z, XY spacing, Z spacing (µm) | 5 × float64 |
-
-Repeated records run to EOF:
-
-| Record field | Encoding |
-| --- | --- |
-| X, Y, Z starting indices (zero-based) | 3 × uint64 |
-| Width, height, layer count | 3 × uint64 |
-| Words per row | uint64, `ceil(width/32)` |
-| Payload | uint32 `[layer][row][word]`, X varying fastest |
-
-Bit 0 is the lowest X in a word. Unused high bits of a tile's last word are zero.
-Record order is Z batch, tile Y, tile X. The last tile or batch may be smaller.
-Tile boundaries need not align with global 32-pixel words; use each record's X.
-Per-record headers and per-tile word padding add to the untiled size estimate.
-
-## Verification
-
-The default CTest suite checks analytic cubes, cavities, sloped tetrahedra,
-negative/translated coordinates, partial words, tile coverage, batch boundaries,
-binary STL headers beginning with `solid`, ASCII STL, malformed input, and output
-preservation. Fixtures are generated in temporary directories.
-
-To also require GPU/CPU agreement for the CLI fixtures:
+## Command line
 
 ```sh
-cmake -S WayPoint/native/slicer -B build/slicer -DWP_TEST_GPU=ON
-cmake --build build/slicer --config Release --parallel
-ctest --test-dir build/slicer -C Release --output-on-failure
+WayPoint/native/slicer/build/wpslicer model.stl --xy 1 --z 1 --backend auto --out slices.wpr
 ```
+
+Coordinates and spacings are microns. Grid dimensions are `ceil(extent/spacing)`;
+sample centers are `origin + ([x+.5,y+.5]*xy,(z+.5)*dz)`. The stored origin is the
+mesh's original minimum XYZ. Rectangles are grid-cell regions, not contour
+polygons. Physical rectangle centers are:
+
+```
+centerX = originX + (x_start + width/2) * xy
+centerY = originY + (y_start + height/2) * xy
+width_um = width * xy; height_um = height * xy
+```
+
+Existing output/partial files are preserved and rejected. Writes use a temporary
+`.partial` file renamed only on success. `--tile`, `--batch`, and `--memory-mb`
+remain accepted for CLI compatibility, but do not limit OpenVDB construction
+memory or control this CPU extractor. Conversion memory depends on boundary
+complexity. `--dry-run` reports grid dimensions only.
+
+## Backend contract and Windows
+
+`volume.hpp` defines `VolumeBackend::rowRuns(y,z)`: return sorted, disjoint,
+half-open integer X intervals for that row, following the same sampling and
+inside/outside rules. `rectangles.cpp` owns merging and `main.cpp` owns output.
+`backend.cpp` owns selection. A future CUDA implementation belongs behind
+`createNanoCUDA`; it can batch GPU rows internally. Neither MATLAB nor the
+rectangle writer needs to change. `--backend gpu` currently returns an explicit
+unsupported-backend error; it never silently runs the old OpenGL slicer.
+
+On Windows, build the same CPU pipeline with an OpenVDB/NanoVDB installation
+and Visual Studio C++ tools:
+
+```powershell
+cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -A x64 -DWP_ENABLE_NANOVDB_CPU=ON -DWP_ENABLE_GPU=OFF "-DCMAKE_PREFIX_PATH=C:/path/to/openvdb/install"
+cmake --build WayPoint/native/slicer/build --config Release --parallel
+ctest --test-dir WayPoint/native/slicer/build -C Release --output-on-failure
+```
+
+Copy required OpenVDB/TBB DLLs alongside the executable or provide them on PATH.
+The separate NanoVDB CUDA dependency script is preparation only; it does not
+supply the OpenVDB core needed by this CPU build or implement the CUDA backend.
+Windows execution has not been tested on this Mac.
+
+## Geometry and limits
+
+Closed mesh shells are connected by exactly matching vertex coordinates. Each
+shell is converted separately and their inside signs are combined by XOR to
+preserve cavities and overlapping-shell parity semantics. Touching shells,
+non-manifold meshes, and cracks require mesh repair; there is no automatic
+manifold validator. Conversion uses float coordinates in sampling-index space
+and a narrow-band signed level set. Results close to the surface may differ
+from exact triangle-ray tests, and subvoxel features can disappear. XY and Z
+spacing may differ; only occupancy is used, not physical SDF distances.
+
+The extractor skips uniform NanoVDB tiles using tree dimensions; leaf regions
+are sampled individually. Y rows and Z layers are still traversed, and highly
+fragmented geometry can produce many rectangles. This is not a guarantee that
+all very fine volumes fit memory or complete quickly.
+
+## Rectangle file format
+
+Little-endian, version 1:
+
+- 8-byte magic `WPSRECT1`; uint32 version=1, uint32 flags=0.
+- uint64 NX, NY, NZ.
+- float64 origin X/Y/Z, XY spacing, Z spacing (microns).
+- For each layer in increasing Z: uint64 layer index, uint64 rectangle count,
+  then count records of four uint64 values: X start, Y start, width, height.
+- Starts are zero-based; extents are positive. Empty layers have count zero.
+- No FOV/overlap is baked into this format. Those are later clipping operations.
+
+CTest checks analytic occupancy, cavities, tetrahedra away from boundary ties,
+ASCII/binary STL, rectangle coverage/nonoverlap, solid-layer merging, option
+consistency, and overwrite protection. The MATLAB end-to-end check was run
+against the built executable and validated streaming and temporary cleanup.

@@ -30,26 +30,24 @@ def write_stl(path, faces, binary):
 
 def read(path):
     with path.open('rb') as inp:
-        assert inp.read(8) == b'WPSMASK1'
-        assert struct.unpack('<II', inp.read(8)) == (1,0)
-        nx,ny,nz,tile,batch = struct.unpack('<5Q', inp.read(40))
-        origin = struct.unpack('<5d', inp.read(40))
-        result, seen = bytearray(nx*ny*nz), bytearray(nx*ny*nz)
-        while header := inp.read(56):
-            assert len(header) == 56
-            x,y,z,w,h,n,words = struct.unpack('<7Q',header)
-            packed = struct.unpack('<%dI' % (words*h*n), inp.read(words*h*n*4))
-            for k in range(n):
-                for j in range(h):
-                    for i in range(w):
-                        at = ((z+k)*ny+y+j)*nx+x+i
-                        assert not seen[at]
-                        seen[at] = 1
-                        result[at] = (packed[(k*h+j)*words+i//32] >> (i%32)) & 1
-                    if w%32:
-                        assert packed[(k*h+j)*words+words-1] >> (w%32) == 0
-        assert all(seen)
-        return (nx,ny,nz), origin, result
+        assert inp.read(8) == b'WPSRECT1'
+        assert struct.unpack('<II',inp.read(8)) == (1,0)
+        nx,ny,nz=struct.unpack('<3Q',inp.read(24))
+        origin=struct.unpack('<5d',inp.read(40))
+        result=bytearray(nx*ny*nz)
+        rectCount=0
+        for z in range(nz):
+            layer,n=struct.unpack('<2Q',inp.read(16));assert layer==z
+            rectCount+=n
+            for i in range(n):
+                x,y,w,h=struct.unpack('<4Q',inp.read(32))
+                assert w and h and x+w<=nx and y+h<=ny
+                for row in range(y,y+h):
+                    at=(z*ny+row)*nx+x
+                    assert not any(result[at:at+w])
+                    result[at:at+w]=bytes([1])*w
+        assert not inp.read(1)
+        return (nx,ny,nz),origin,result,rectCount
 
 
 def main():
@@ -66,7 +64,7 @@ def main():
                 stl = folder / ('%d-%s.stl' % (fi,binary))
                 write_stl(stl, faces, binary)
                 for tile in [3, 33]:
-                    modes = ['cpu', 'gpu'] if gpu else ['cpu']
+                    modes = ['cpu','auto']
                     for mode in modes:
                         out = stl.with_suffix('.%d.%s.wps' % (tile,mode))
                         args = [exe,str(stl),'--xy','0.1','--z','0.5','--tile',str(tile),
@@ -74,6 +72,18 @@ def main():
                         done = subprocess.run(args,capture_output=True,text=True)
                         assert done.returncode == 0, done.stderr
                         decoded = read(out)
+                        dims,geom,bits,nrect = decoded
+                        for z in range(dims[2]):
+                            zz=geom[2]+(z+.5)*geom[4]
+                            for y in range(dims[1]):
+                                yy=geom[1]+(y+.5)*geom[3]
+                                for x in range(dims[0]):
+                                    xx=geom[0]+(x+.5)*geom[3]
+                                    expectedBit = True if fi==0 else not(1<xx<3 and 1<yy<3 and 1<zz<3) if fi==1 else xx+yy+zz<4
+                                    if fi==2 and abs(xx+yy+zz-4)<1e-5: continue
+                                    assert bool(bits[(z*dims[1]+y)*dims[0]+x])==expectedBit,(fi,x,y,z)
+                        if fi==0: assert nrect==dims[2], 'Solid layers should merge into one rectangle'
+
                         if expected is None:
                             expected = decoded
                         assert decoded == expected, (fi,binary,tile,mode,'CPU/GPU or tile mismatch')
@@ -90,7 +100,7 @@ def main():
         stl = folder/'batch.stl';write_stl(stl, box(0,4), True)
         expected = None
         for batch in [64,128]:
-            for mode in (['cpu','gpu'] if gpu else ['cpu']):
+            for mode in (['cpu','auto']):
                 out = folder/('batch-%d-%s.wps' % (batch,mode))
                 done = subprocess.run([exe,str(stl),'--xy','0.1','--z','0.03',
                     '--tile','33','--batch',str(batch),'--backend',mode,'--out',str(out)],
@@ -102,7 +112,7 @@ def main():
                 assert decoded == expected, ('layer batch mismatch',batch,mode)
         bad = folder/'invalid.stl';bad.write_text('solid truncated\nvertex 0 0 0\n')
         assert subprocess.run([exe,str(bad),'--xy','1','--z','1','--dry-run'],capture_output=True).returncode != 0
-    print('CLI ASCII/binary, packing, tiles, batches, overwrite protection' + (' and GPU equivalence' if gpu else '') + ' passed')
+    print('CLI ASCII/binary, NanoVDB rectangles, legacy-option consistency, overwrite protection' + (' and GPU equivalence' if gpu else '') + ' passed')
 
 
 if __name__ == '__main__':

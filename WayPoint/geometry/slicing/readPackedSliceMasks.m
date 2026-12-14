@@ -12,7 +12,11 @@ function header = readPackedSliceMasks(filePath, consumeTile)
         error('WPSlicer:File', 'Cannot open mask file: %s', filePath);
     end
     cleanup = onCleanup(@() fclose(fid)); %#ok<NASGU>
-    if ~strcmp(char(fread(fid, 8, '*uint8').'), 'WPSMASK1')
+    magic = char(fread(fid, 8, '*uint8').');
+    if strcmp(magic, 'WPSRECT1')
+        error('WPSlicer:Format', 'This file contains rectangles. Read it with readSliceRectangles.');
+    end
+    if ~strcmp(magic, 'WPSMASK1')
         error('WPSlicer:Format', 'Not a WayPoint packed mask file.');
     end
     version = fread(fid, 2, '*uint32');
