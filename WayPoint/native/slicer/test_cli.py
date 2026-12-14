@@ -1,4 +1,4 @@
-"""No third-party packages required. Optional --gpu requires a working GPU context."""
+"""No third-party packages required. Tests the active NanoVDB CPU rectangle pipeline."""
 import pathlib
 import struct
 import subprocess
@@ -52,23 +52,21 @@ def read(path):
 
 def main():
     exe = sys.argv[1]
-    gpu = '--gpu' in sys.argv[2:]
     with tempfile.TemporaryDirectory() as temp:
         folder = pathlib.Path(temp)
         fixtures = [box(0,4), box(0,4)+box(1,3),
                     [[(0,0,0),(4,0,0),(0,4,0)],[(0,0,0),(0,0,4),(4,0,0)],
                      [(0,0,0),(0,4,0),(0,0,4)],[(4,0,0),(0,0,4),(0,4,0)]]]
         for fi, faces in enumerate(fixtures):
-            expected = None
+            expected = {}
             for binary in [False, True]:
                 stl = folder / ('%d-%s.stl' % (fi,binary))
                 write_stl(stl, faces, binary)
-                for tile in [3, 33]:
+                for spacing in [0.1, 0.25]:
                     modes = ['cpu','auto']
                     for mode in modes:
-                        out = stl.with_suffix('.%d.%s.wps' % (tile,mode))
-                        args = [exe,str(stl),'--xy','0.1','--z','0.5','--tile',str(tile),
-                                '--batch','3','--backend',mode,'--out',str(out)]
+                        out = stl.with_suffix('.%s.%s.wpr' % (spacing,mode))
+                        args = [exe,str(stl),'--xy',str(spacing),'--z','0.5','--backend',mode,'--out',str(out)]
                         done = subprocess.run(args,capture_output=True,text=True)
                         assert done.returncode == 0, done.stderr
                         decoded = read(out)
@@ -84,9 +82,9 @@ def main():
                                     assert bool(bits[(z*dims[1]+y)*dims[0]+x])==expectedBit,(fi,x,y,z)
                         if fi==0: assert nrect==dims[2], 'Solid layers should merge into one rectangle'
 
-                        if expected is None:
-                            expected = decoded
-                        assert decoded == expected, (fi,binary,tile,mode,'CPU/GPU or tile mismatch')
+                        if spacing not in expected:
+                            expected[spacing] = decoded
+                        assert decoded == expected[spacing], (fi,binary,spacing,mode,'CPU/auto or STL encoding mismatch')
                         # Refuse overwrite; preserve both existing output and existing partial files.
                         old = out.read_bytes()
                         assert subprocess.run(args,capture_output=True).returncode != 0
@@ -96,23 +94,25 @@ def main():
                         assert subprocess.run(args,capture_output=True).returncode != 0
                         assert partial.read_bytes() == b'preserve'
                         partial.unlink()
-        # Exercise full 64/128-layer arrays, final partial batches, and PBO reuse.
-        stl = folder/'batch.stl';write_stl(stl, box(0,4), True)
-        expected = None
-        for batch in [64,128]:
+        # Exercise deep volumes and final empty layers.
+        stl = folder/'depth.stl';write_stl(stl, box(0,4), True)
+        for dz in [0.03, 0.04]:
+            expected = None
             for mode in (['cpu','auto']):
-                out = folder/('batch-%d-%s.wps' % (batch,mode))
-                done = subprocess.run([exe,str(stl),'--xy','0.1','--z','0.03',
-                    '--tile','33','--batch',str(batch),'--backend',mode,'--out',str(out)],
+                out = folder/('depth-%s-%s.wpr' % (dz,mode))
+                done = subprocess.run([exe,str(stl),'--xy','0.1','--z',str(dz),'--backend',mode,'--out',str(out)],
                     capture_output=True,text=True)
                 assert done.returncode == 0, done.stderr
                 decoded = read(out)
                 if expected is None:
                     expected = decoded
-                assert decoded == expected, ('layer batch mismatch',batch,mode)
+                assert decoded == expected, ('depth mismatch',dz,mode)
+        for option in ['--tile','--batch','--memory-mb']:
+            done=subprocess.run([exe,str(stl),'--xy','1','--z','1',option,'32','--dry-run'],capture_output=True,text=True)
+            assert done.returncode != 0 and 'Unknown option' in done.stderr
         bad = folder/'invalid.stl';bad.write_text('solid truncated\nvertex 0 0 0\n')
         assert subprocess.run([exe,str(bad),'--xy','1','--z','1','--dry-run'],capture_output=True).returncode != 0
-    print('CLI ASCII/binary, NanoVDB rectangles, legacy-option consistency, overwrite protection' + (' and GPU equivalence' if gpu else '') + ' passed')
+    print('CLI ASCII/binary, NanoVDB occupancy, rectangles, and overwrite protection passed')
 
 
 if __name__ == '__main__':

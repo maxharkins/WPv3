@@ -3,7 +3,7 @@
 The active Mac CPU backend is implemented and documented in `../README.md`.
 It builds signed shell volumes with OpenVDB 14, converts them to NanoVDB,
 extracts uniform spans, and writes merged rectangles through the shared writer.
-`auto`, `cpu`, and the compatibility alias `nanocpu` select this backend.
+`auto` and `cpu` select this backend.
 
 `setup-windows.ps1` prepares the pinned NanoVDB CUDA dependency for the T400.
 It does not build an implemented WayPoint CUDA adapter, nor does it install

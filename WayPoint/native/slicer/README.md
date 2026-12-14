@@ -3,8 +3,7 @@
 The default `auto` and `cpu` backends build a sparse signed volume on the CPU
 with OpenVDB, convert it to NanoVDB, traverse uniform X spans, and merge identical
 filled row runs across adjacent Y rows. No full binary mask is allocated or
-written. Mesh conversion is CPU-based on the Mac. The legacy OpenGL source is
-retained for reference but is not selected by this pipeline.
+written. Mesh conversion is CPU-based on the Mac. The old OpenGL and dense-mask implementations have been removed.
 
 ## Build on Mac
 
@@ -13,7 +12,7 @@ Homebrew OpenVDB 14.0.0):
 
 ```sh
 brew install openvdb
-cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -DCMAKE_BUILD_TYPE=Release -DWP_ENABLE_NANOVDB_CPU=ON -DWP_ENABLE_GPU=OFF -DWP_TEST_GPU=OFF
+cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -DCMAKE_BUILD_TYPE=Release
 cmake --build WayPoint/native/slicer/build --parallel
 ctest --test-dir WayPoint/native/slicer/build --output-on-failure
 ```
@@ -57,10 +56,8 @@ width_um = width * xy; height_um = height * xy
 ```
 
 Existing output/partial files are preserved and rejected. Writes use a temporary
-`.partial` file renamed only on success. `--tile`, `--batch`, and `--memory-mb`
-remain accepted for CLI compatibility, but do not limit OpenVDB construction
-memory or control this CPU extractor. Conversion memory depends on boundary
-complexity. `--dry-run` reports grid dimensions only.
+`.partial` file renamed only on success. The obsolete `--tile`, `--batch`, and `--memory-mb` options are rejected.
+Conversion memory depends on boundary complexity. `--dry-run` reports grid dimensions only.
 
 ## Backend contract and Windows
 
@@ -76,7 +73,7 @@ On Windows, build the same CPU pipeline with an OpenVDB/NanoVDB installation
 and Visual Studio C++ tools:
 
 ```powershell
-cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -A x64 -DWP_ENABLE_NANOVDB_CPU=ON -DWP_ENABLE_GPU=OFF "-DCMAKE_PREFIX_PATH=C:/path/to/openvdb/install"
+cmake -S WayPoint/native/slicer -B WayPoint/native/slicer/build -A x64 "-DCMAKE_PREFIX_PATH=C:/path/to/openvdb/install"
 cmake --build WayPoint/native/slicer/build --config Release --parallel
 ctest --test-dir WayPoint/native/slicer/build -C Release --output-on-failure
 ```
@@ -115,6 +112,6 @@ Little-endian, version 1:
 - No FOV/overlap is baked into this format. Those are later clipping operations.
 
 CTest checks analytic occupancy, cavities, tetrahedra away from boundary ties,
-ASCII/binary STL, rectangle coverage/nonoverlap, solid-layer merging, option
+ASCII/binary STL, rectangle coverage/nonoverlap, solid-layer merging, resolution
 consistency, and overwrite protection. The MATLAB end-to-end check was run
 against the built executable and validated streaming and temporary cleanup.

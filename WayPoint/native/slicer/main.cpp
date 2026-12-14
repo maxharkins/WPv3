@@ -13,11 +13,6 @@ void integer(std::ostream& out,uint64_t n,unsigned bytes=8) {
     for(unsigned i=0;i<bytes;++i)out.put(char((n>>(8*i))&255));
 }
 void real(std::ostream& out,double v) {uint64_t n;static_assert(sizeof(v)==sizeof(n));std::memcpy(&n,&v,8);integer(out,n);}
-uint32_t positiveInt(const std::string& s) {
-    size_t pos=0;auto n=std::stoull(s,&pos);
-    if(pos!=s.size()||s[0]=='-'||!n||n>UINT32_MAX)throw std::runtime_error("Expected positive uint32: "+s);
-    return uint32_t(n);
-}
 double positiveReal(const std::string& s) {
     size_t pos=0;double v=std::stod(s,&pos);
     if(pos!=s.size()||!std::isfinite(v)||v<=0)throw std::runtime_error("Expected positive finite number: "+s);
@@ -25,10 +20,7 @@ double positiveReal(const std::string& s) {
 }
 void usage() {
     std::cout<<"wpslicer model.stl --xy <um> --z <um> --out slices.wpr\n"
-      "  --backend auto|cpu|gpu|nanocpu   Default: auto (NanoVDB CPU; CUDA adapter reserved)\n"
-      "  --tile <pixels>         Legacy option; ignored for rectangle output\n"
-      "  --batch <layers>        Legacy option; reserved for CUDA batches\n"
-      "  --memory-mb <MiB>       Legacy option; does not bound CPU conversion memory\n"
+      "  --backend auto|cpu|gpu   Default: auto (NanoVDB CPU; CUDA adapter reserved)\n"
       "  --dry-run               Print sampling-grid dimensions without slicing\n"
       "Coordinates must already be in microns. Samples use voxel centers.\n";
 }
@@ -46,12 +38,9 @@ int main(int argc,char** argv) {
             else if(key=="--z")c.dz=positiveReal(v);
             else if(key=="--out")output=v;
             else if(key=="--backend")backend=v;
-            else if(key=="--tile")c.tile=positiveInt(v);
-            else if(key=="--batch")c.batch=positiveInt(v);
-            else if(key=="--memory-mb")c.memory=wp::checkedMul(positiveInt(v),1024*1024);
             else throw std::runtime_error("Unknown option: "+key);
         }
-        if(backend!="auto"&&backend!="cpu"&&backend!="gpu"&&backend!="nanocpu")throw std::runtime_error("Backend must be auto, cpu, nanocpu, or gpu");
+        if(backend!="auto"&&backend!="cpu"&&backend!="gpu")throw std::runtime_error("Backend must be auto, cpu, or gpu");
         if(output.empty()&&!dry)throw std::runtime_error("--out is required");
         auto mesh=wp::readSTL(input);auto grid=wp::makeGrid(mesh,c);
         std::cerr<<"Triangles: "<<mesh.triangles.size()<<"; grid: "<<grid.nx<<" x "<<grid.ny<<" x "<<grid.nz<<"\n";
