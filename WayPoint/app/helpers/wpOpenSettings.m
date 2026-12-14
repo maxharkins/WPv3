@@ -20,34 +20,34 @@ function wpOpenSettings(app)
             'Position',[5+(k-1)*130 12 125 60], ...
             'UserData',profiles(k).Id);
         button.Tooltip=profiles(k).Name;
-        if strcmp(profiles(k).Id,app.Config.Acquisition.ObjectiveId)
+        if strcmp(profiles(k).Id,app.Config.ObjectiveId)
             group.SelectedObject=button;
         end
     end
     group.SelectionChangedFcn=@objectiveChanged;
     uilabel(g,'Text','Imaging zoom (×)');
     imaging=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
-        'Value',app.Config.Acquisition.Imaging.Zoom,'ValueChangedFcn',@imagingChanged);
+        'Value',app.Config.Imaging.Zoom,'ValueChangedFcn',@imagingChanged);
     imaging.Tooltip='Imaging FOV and mosaic acquisition zoom; execution not connected yet.';
-    uilabel(g,'Text','Ablation zoom bounds (×)');
-    ablation=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
-        'Value',app.Config.Acquisition.Ablation.Zoom,'ValueChangedFcn',@ablationChanged);
-    ablation.Tooltip='Tiling FOV and maximum galvo extent; execution not connected yet.';
+    uilabel(g,'Text','Scanning zoom bounds (×)');
+    scanning=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
+        'Value',app.Config.Scanning.Zoom,'ValueChangedFcn',@scanningChanged);
+    scanning.Tooltip='Tiling FOV and maximum galvo extent; execution not connected yet.';
     uilabel(g,'Text','Scanning: start Z stack');
     uidropdown(g,'Items',{'Deep','Superficial'}, ...
-        'Value',app.Config.Acquisition.Scanning.StartZStack,'ValueChangedFcn',@zChanged);
+        'Value',app.Config.Scanning.StartZStack,'ValueChangedFcn',@zChanged);
     function objectiveChanged(~,event)
-        app.Config.Acquisition.ObjectiveId=event.NewValue.UserData;
+        app.Config.ObjectiveId=event.NewValue.UserData;
         refreshObjectivePower(app);
     end
     function imagingChanged(source,~)
-        app.Config.Acquisition.Imaging.Zoom=source.Value;
+        app.Config.Imaging.Zoom=source.Value;
     end
-    function ablationChanged(source,~)
-        app.Config.Acquisition.Ablation.Zoom=source.Value;
+    function scanningChanged(source,~)
+        app.Config.Scanning.Zoom=source.Value;
     end
     function zChanged(source,~)
-        app.Config.Acquisition.Scanning.StartZStack=source.Value;
+        app.Config.Scanning.StartZStack=source.Value;
     end
 end
 

@@ -1,4 +1,4 @@
-function testAcquisitionSettings()
+function testMicroscopeSettings()
     root=fileparts(fileparts(mfilename('fullpath')));addpath(genpath(root));
     app=PowerSettingsTestApp();guard=onCleanup(@()delete(app)); %#ok<NASGU>
     cal=struct('A',2,'omega',pi/200,'phi',0,'D',0.01, ...
@@ -13,15 +13,15 @@ function testAcquisitionSettings()
     target=buttons(strcmp({buttons.UserData},'olympus-10x-030'));
     group.SelectedObject=target;
     group.SelectionChangedFcn(group,struct('NewValue',target));
-    assert(strcmp(app.Config.Acquisition.ObjectiveId,'olympus-10x-030'));
+    assert(strcmp(app.Config.ObjectiveId,'olympus-10x-030'));
     assert(strcmp(app.ObjectivePowerValueLabel.Text,'—'));
-    assert(app.Config.Acquisition.Imaging.Zoom==1.3 && app.Config.Acquisition.Ablation.Zoom==1.3);
+    assert(app.Config.Imaging.Zoom==1.3 && app.Config.Scanning.Zoom==1.3);
     spinners=findall(panel,'Type','uispinner');
     spinner=spinners(1);spinner.Value=2;spinner.ValueChangedFcn(spinner,[]);
-    assert(app.Config.Acquisition.Imaging.Zoom==2 || app.Config.Acquisition.Ablation.Zoom==2);
+    assert(app.Config.Imaging.Zoom==2 || app.Config.Scanning.Zoom==2);
     dropdown=findall(panel,'Type','uidropdown');dropdown.Value='Superficial';
     dropdown.ValueChangedFcn(dropdown,[]);
-    assert(strcmp(app.Config.Acquisition.Scanning.StartZStack,'Superficial'));
+    assert(strcmp(app.Config.Scanning.StartZStack,'Superficial'));
     delete(panel);wpOpenSettings(app);
     replacement=getappdata(app.UIFigure,'WPSettingsPanel');
     delete(app.UIFigure);

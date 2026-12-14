@@ -6,7 +6,7 @@ function refreshObjectivePower(app)
     if ~isstruct(app.Config) || ~isfield(app.Config,'PowerCalibration'), return; end
     try
         [downstream,mW] = wpPowerAtPercent(app.Config.PowerCalibration, ...
-            app.LaserPowerEditField.Value,app.Config.Acquisition.ObjectiveId);
+            app.LaserPowerEditField.Value,app.Config.ObjectiveId);
         if isscalar(mW) && isfinite(mW) && mW >= 0
             app.ObjectivePowerValueLabel.Text = sprintf('%.1f mW',mW);
             app.ObjectivePowerValueLabel.Tooltip = 'Shared Pockels response × objective transmission';

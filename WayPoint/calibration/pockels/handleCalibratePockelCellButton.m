@@ -13,8 +13,8 @@ end
 offline = isgraphics(app, 'figure');
 if offline, parent = app; else, parent = app.UIFigure; end
 objective = wpObjectiveProfile();
-if ~offline && isfield(app.Config,'Acquisition')
-    objective = wpObjectiveProfile(app.Config.Acquisition.ObjectiveId);
+if ~offline && isfield(app.Config,'ObjectiveId')
+    objective = wpObjectiveProfile(app.Config.ObjectiveId);
 end
 [userChoice, cal, selectedPath] = chooseCalibration(parent, experimentsRoot, offline);
 if offline

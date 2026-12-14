@@ -37,11 +37,11 @@ RMSE acceptance is recorded rather than enforced. The toolbox-free fitting
 fallback is unconstrained, but nonphysical coefficients are rejected before saving and on import.
 This code does not verify the physically installed objective or optical path.
 
-## Acquisition settings
+## Microscope settings
 
 SettingsPushTool opens a single session-only settings window backed by
-`Config.Acquisition`: objective ID, independent imaging and ablation zooms (both
-initially 1.3), and scanning start Z stack (Deep/Superficial). Objective selection
+`Config.ObjectiveId`, `Config.Imaging.Zoom`, `Config.Scanning.Zoom` (both zooms
+initially 1.3), and `Config.Scanning.StartZStack` (Deep/Superficial). Objective selection
 updates the power readout using the matching transmission. It does not change
 MATLAB's global objective preference. Zoom, FOV, galvo bounds, mosaic acquisition,
 and scanning Z order are not connected to execution yet.
