@@ -8,6 +8,9 @@ classdef WPStageController < handle
         Panel=[]
         Controls=struct()
         Marker=[]
+        LastMarkerState=[]
+        LastOptics={}
+        MarkerFOV=[]
         Closing=false
     end
     methods
@@ -104,7 +107,7 @@ classdef WPStageController < handle
             obj.App.StartScanButton.Enable=onoff(stage.IsReady && ~running && wpScanPlanMatchesSelection(obj.App));
             obj.App.SliceButton.Enable=onoff(~running);
             obj.App.CancelScanButton.Enable=onoff(running || stage.IsMoving);
-            if isgraphics(obj.Panel)
+            if ~isempty(obj.Panel) && isgraphics(obj.Panel) && isfield(obj.Controls,'Error')
                 c=obj.Controls; c.Status.Text=text;
                 c.Connect.Enable=onoff(~running); c.Disconnect.Enable=onoff(~running);
                 c.Go.Enable=onoff(stage.IsReady && ~running);
@@ -128,13 +131,26 @@ classdef WPStageController < handle
                 end
             end
             if stage.PositionValid && isgraphics(obj.App.SceneAxes)
-                if ~isgraphics(obj.Marker)
-                    obj.Marker=line(obj.App.SceneAxes,p(1),p(2),'Marker','+', ...
-                        'Color',[0.1 0.5 0.1],'LineStyle','none','Tag','WPStagePosition');
-                else
-                    obj.Marker.XData=p(1); obj.Marker.YData=p(2); obj.Marker.Visible='on';
+                optics={obj.App.Config.ObjectiveId,obj.App.Config.Imaging.Zoom};
+                if ~isequal(optics,obj.LastOptics)
+                    profile=wpObjectiveProfile(optics{1});
+                    obj.MarkerFOV=profile.Coefficient_um/optics{2};
+                    obj.LastOptics=optics;
                 end
-            elseif isgraphics(obj.Marker)
+                fov=obj.MarkerFOV;
+                if isempty(fov), return; end
+                markerState=[p(1:2) fov];
+                if isempty(obj.Marker) || ~isgraphics(obj.Marker)
+                    obj.Marker=rectangle(obj.App.SceneAxes,'Position', ...
+                        [p(1:2)-fov/2 fov fov],'EdgeColor',[0.1 0.5 0.1], ...
+                        'LineWidth',1.5,'Tag','WPStagePosition','HitTest','off');
+                    obj.LastMarkerState=markerState;
+                elseif ~isequal(obj.LastMarkerState,markerState)
+                    obj.Marker.Position=[p(1:2)-fov/2 fov fov];
+                    obj.LastMarkerState=markerState;
+                end
+                if strcmp(obj.Marker.Visible,'off'), obj.Marker.Visible='on'; end
+            elseif ~isempty(obj.Marker) && isgraphics(obj.Marker) && strcmp(obj.Marker.Visible,'on')
                 obj.Marker.Visible='off';
             end
         end

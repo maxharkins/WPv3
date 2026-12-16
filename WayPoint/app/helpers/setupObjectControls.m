@@ -51,6 +51,11 @@ function setupObjectControls(hWP)
     % ------------------------------------------------------------
     setupObjectDuplication(hWP);
     menu = list.ContextMenu;
+    list.ValueChangedFcn = @(~,~) selectFromList(hWP);
+    if isempty(findall(menu,'Tag','WPTranslateObject'))
+        uimenu(menu,'Text','Move in XYZ…','Tag','WPTranslateObject', ...
+            'MenuSelectedFcn',@(~,~)translateSceneObject(hWP));
+    end
     if isempty(findall(menu, 'Tag', 'WPMoveObjectUp'))
         uimenu(menu, 'Text', 'Move Up', 'Tag', 'WPMoveObjectUp', ...
             'Separator', 'on', 'MenuSelectedFcn', @(~,~) moveSceneObject(hWP, -1));
@@ -60,4 +65,9 @@ function setupObjectControls(hWP)
             'Separator', 'on', 'MenuSelectedFcn', @(~,~) refreshObjectList(hWP, []));
     end
     refreshObjectList(hWP);
+end
+
+function selectFromList(app)
+    refreshObjectList(app,app.ObjectListBox.Value);
+    refreshPlot(app);
 end

@@ -42,6 +42,7 @@ function importFile(hWP, filePath)
     end
     indices = hWP.hScene.addObjects(objects);
     refreshObjectList(hWP, indices(end));
+    refreshPlot(hWP);
 end
 
 function startDir = resolveDefaultImportDir()
