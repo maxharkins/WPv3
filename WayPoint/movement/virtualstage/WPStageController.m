@@ -89,7 +89,7 @@ classdef WPStageController < handle
             obj.Controls.Reset.Layout.Row=7; obj.Controls.Reset.Layout.Column=[4 6];
             label=uilabel(g,'Text','XY: external Micro-Manager worker. Z: ScanImage only.');
             label.Layout.Row=8; label.Layout.Column=[1 6];
-            obj.Controls.Error=uilabel(g,'Text','','WordWrap','on');
+            obj.Controls.Error=uitextarea(g,'Value',{''},'Editable','off');
             obj.Controls.Error.Layout.Row=9; obj.Controls.Error.Layout.Column=[1 6];
             obj.update();
         end
@@ -112,10 +112,19 @@ classdef WPStageController < handle
                 for k=5:6, c.(['Jog' num2str(k)]).Enable=onoff(~isempty(obj.App.hSI) && ~running); end
                 c.Origin.Enable=onoff(stage.PositionValid && ~running);
                 c.Reset.Enable=c.Origin.Enable;
-                c.Error.Text='';
-                if isstruct(stage.LastError) && isfield(stage.LastError,'Message'), c.Error.Text=stage.LastError.Message; end
+                errorText='';
+                if isstruct(stage.LastError) && isfield(stage.LastError,'Message')
+                    errorText=stage.LastError.Message;
+                    if isfield(stage.LastError,'Code')
+                        errorText=sprintf('%s: %s',stage.LastError.Code,errorText);
+                    end
+                end
                 if isstruct(stage.LastMoveResult) && ~strcmp(stage.LastMoveResult.Status,'Succeeded')
-                    c.Error.Text=sprintf('%s: %s',stage.LastMoveResult.Status,stage.LastMoveResult.Code);
+                    errorText=sprintf('%s\n%s: %s',errorText,stage.LastMoveResult.Status,stage.LastMoveResult.Code);
+                end
+                newValue=cellstr(splitlines(string(errorText)));
+                if ~isequal(c.Error.Value,newValue)
+                    c.Error.Value=newValue;
                 end
             end
             if stage.PositionValid && isgraphics(obj.App.SceneAxes)

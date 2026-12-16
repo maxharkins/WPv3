@@ -23,8 +23,8 @@ MAX_FRAME = 2 * 1024 * 1024
 MOVES = {"moveTo", "moveBy", "jog"}
 DEFAULTS = dict(SettleTime_ms=100.0, PositionTolerance_um=0.5,
                 MoveTimeout_s=30.0, StopTimeout_s=3.0,
-                PositionStaleTimeout_s=1.0, PollIntervalIdle_s=0.1,
-                PollIntervalMoving_s=0.02, MaxSampleGap_s=0.5,
+                PositionStaleTimeout_s=1.0, PollIntervalIdle_s=0.2,
+                PollIntervalMoving_s=1.0 / 15.0, MaxSampleGap_s=0.5,
                 HeartbeatInterval_s=0.25, HeartbeatTimeout_s=3.0,
                 ClientLeaseTimeout_s=3.0, StationaryEpsilon_um=0.05,
                 SoftLimits_um=None, AllowEstimatedCompletion=False)
@@ -135,7 +135,7 @@ class MicroManagerStage:
         if os.name == "nt":
             self.dll_handles = [os.add_dll_directory(p) for p in paths]
         c.setDeviceAdapterSearchPaths(paths)
-        c.setTimeoutMs(float(config.get("core_timeout_ms", 1000)))
+        c.setTimeoutMs(int(config.get("core_timeout_ms", 1000)))
         # Explicit XY/dependency device list avoids loading ScanImage-owned devices.
         for device in config["devices"]:
             c.loadDevice(device["label"], device["adapter"], device["device"])
@@ -158,13 +158,37 @@ class MicroManagerStage:
     def set_comp_zero(self):
         prop = self.config.get("comp_property", {})
         device, name = prop.get("device", self.label), prop.get("property", "COMP")
+        operation = "select COMP verification method"
         try:
-            self.core.setProperty(device, name, "0")
-            value = float(self.core.getProperty(device, name))
+            if self.config.get("comp_serial_port"):
+                # Use the Core-owned port; never open a second serial connection.
+                port = self.config["comp_serial_port"]
+                operation = "drain serial input on " + port
+                # pymmcore exposes nonblocking reads, but no purgeSerialPort.
+                # Drain stale input with a bounded loop before issuing commands.
+                for _ in range(32):
+                    if not self.core.readFromSerialPort(port):
+                        break
+                else:
+                    raise ValueError("serial input did not drain before COMP setup")
+                operation = "send COMP,0 on " + port
+                self.core.setSerialPortCommand(port, "COMP,0", "\r")
+                operation = "read COMP,0 acknowledgement on " + port
+                acknowledgement = self.core.getSerialPortAnswer(port, "\r").strip()
+                if acknowledgement != "0":
+                    raise ValueError("unexpected COMP setter response: " + acknowledgement)
+                operation = "send COMP query on " + port
+                self.core.setSerialPortCommand(port, "COMP", "\r")
+                operation = "read COMP query response on " + port
+                value = float(self.core.getSerialPortAnswer(port, "\r").strip())
+            else:
+                operation = "set/read COMP device property"
+                self.core.setProperty(device, name, "0")
+                value = float(self.core.getProperty(device, name))
             if value != 0:
                 raise ValueError("readback is not zero")
         except Exception as exc:
-            raise RuntimeError("COMPVerificationFailed: " + str(exc)) from exc
+            raise RuntimeError("COMPVerificationFailed (" + operation + "): " + str(exc)) from exc
 
     def read(self):
         position = finite_xy(self.core.getXYPosition(self.label))
