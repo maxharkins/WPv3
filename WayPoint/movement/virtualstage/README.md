@@ -1,8 +1,8 @@
 # VirtualStage MATLAB client
 
 `VirtualStage` implements the cached XY model and MATLAB command/event side of
-[the contract](../VirtualStage-contract.md). It does not replace the legacy
-writable XYZ `hStage` or open controller serial ports. Z remains with ScanImage.
+[the contract](../VirtualStage-contract.md). WayPoint stores the client in `app.Stage`; its UI and scan coordinator use this
+XY client directly. Z remains with ScanImage. MATLAB opens no stage serial port.
 
 ```matlab
 addpath('WayPoint/movement/virtualstage');
@@ -32,7 +32,7 @@ to `stage.receive`; unrecoverable loss calls `stage.transportLost`.
 The default 100 ms MATLAB service timer pumps transport messages and checks
 freshness. Long MATLAB operations must service callbacks. Explicit `disconnect`
 is the normal asynchronous shutdown path; wait for its result before deleting the
-transport. Legacy UI/XYZ stage migration remains separate from this XY client.
+transport. See [WayPoint integration](integration.md) for controls, scan sequencing and configuration.
 
 ## Worker message schema
 

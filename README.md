@@ -27,8 +27,9 @@ Before launching WayPoint:
 
 - ScanImage must already be running.
 - `hSI` and `hSICtl` must exist in the MATLAB base workspace.
-- XY stage must be reachable on COM5 at 9600 baud.
-- Stage must be zeroed and physically safe to move.
+- Start the external Micro-Manager worker with verified controller settings and travel limits.
+- Use the stage toolbar control to connect with the worker port/token. COMP is set to 0 and verified during connect.
+- Confirm the scene/user origin before scanning; startup performs no homing or zeroing.
 
 ---
 
@@ -90,7 +91,7 @@ Recommended daily bootstrap:
 
 WayPoint automatically binds to:
 - ScanImage (`hSI`, `hSICtl`)
-- XY stage serial interface
+- XY stage through the external Micro-Manager worker (`app.Stage`)
 
 ---
 
@@ -116,16 +117,12 @@ Signature:
 
 Integration notes:
 
-- No `WP.mlapp` edits are required.
-- Stage/manual moves and scanning both call `moveZaxis_fast(...)`.
-- `hWP.hStage.Position(3)` is synchronized from measured/tracked Z so GUI state,
-  imported 2D mask promotion Z, and scan execution stay consistent.
-- Fast no-op path: for WP-wrapper calls in sample frame, if
-  `hWP.hStage.Position(3)` already matches target and query flags are false,
-  move command is skipped.
-- Scan anchoring: scanning performs startup anchor, tile-first-layer anchor, and
-  periodic/large-step re-anchors to keep tracked Z aligned while still using
-  fast non-query moves for most layers.
+- XY state belongs to `app.Stage`, a `VirtualStage` with two coordinates.
+- Manual Z and the scan coordinator call ScanImage's Z-only API directly.
+- Each tile waits for its XY command's verified completion before any Z move or exposure.
+- Z is queried before/after each layer move; no XYZ stage cache is maintained.
+- Worker leases and XY checks remain active during finite DAQ playback.
+- See [stage setup and interface integration](WayPoint/movement/virtualstage/integration.md).
 
 Exact call:
 
@@ -366,7 +363,7 @@ Default ScanPaths export behavior:
 - Scan-path discontinuity may introduce visible segmentation artifacts.
 - Hardcoded galvo fallback indices may not match all ScanImage setups.
 - Very small dwell times can imply impractical AO sample rates.
-- XY stage conversion (2.5 µm/step) is hardcoded and uncalibrated.
+- Micro-Manager adapter feedback, stop behavior and travel limits require validation on the real controller.
 - Current XY stage is lousy and WILL introduce unintended Z motion during XY travel.
 
 ---
@@ -387,7 +384,6 @@ Default ScanPaths export behavior:
 
 # Future works (far into the future)
 
-- Replace serial stage control with proper hardware API
 
  
 ---

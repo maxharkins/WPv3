@@ -90,7 +90,7 @@ classdef VirtualStageTransport < handle
                     obj.Incoming=[obj.Incoming reshape(bytes(1:count),1,[])];
                     if numel(obj.Incoming)>4*1024*1024, error('VirtualStage:Frame','Worker frame too large.'); end
                 end
-                while true
+                while isvalid(obj)
                     ending=find(obj.Incoming==10,1);
                     if isempty(ending), break; end
                     packet=jsondecode(native2unicode(obj.Incoming(1:ending-1),'UTF-8'));
@@ -104,6 +104,7 @@ classdef VirtualStageTransport < handle
                     messages=packet.Messages;
                     if ~iscell(messages), messages=num2cell(messages); end
                     for j=1:numel(messages)
+                        if ~isvalid(obj), return; end
                         m=messages{j};
                         if isfield(m,'State')
                             if isempty(m.SampleAge_s), m.SampleAge_s=Inf; end
@@ -113,6 +114,7 @@ classdef VirtualStageTransport < handle
                         end
                         if strcmp(m.Type,'Handshake')
                             obj.Stage.receive(m);
+                            if ~isvalid(obj), return; end
                             obj.HandshakeReady=true;
                         elseif obj.HandshakeReady || (strcmp(m.Type,'Result') && strcmp(m.CommandID,obj.ConnectCommandID))
                             % Ordinary snapshots cannot restore readiness before
@@ -121,10 +123,12 @@ classdef VirtualStageTransport < handle
                         end
                     end
                 end
+                if ~isvalid(obj), return; end
                 if strcmp(obj.Stage.ConnectionState,'Connecting') && now-obj.ConnectStarted>5
                     error('VirtualStage:HandshakeTimeout','Worker did not complete the hardware handshake.');
                 end
             catch err
+                if ~isvalid(obj), return; end
                 obj.closeSocket(); obj.NextConnect=toc(obj.Epoch)+0.5;
                 obj.Stage.transportLost(err.message);
             end
@@ -140,7 +144,9 @@ classdef VirtualStageTransport < handle
             end
             obj.Outgoing{end+1}=e;
         end
-        function endPump(obj), obj.Pumping=false; end
+        function endPump(obj)
+            if isvalid(obj), obj.Pumping=false; end
+        end
         function closeSocket(obj)
             if ~isempty(obj.Channel)
                 try

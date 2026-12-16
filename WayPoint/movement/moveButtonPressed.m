@@ -1,25 +1,13 @@
-function moveButtonPressed(app, object, direction, magnitude)
-    % object is 'stage', 'nodes', or 'cassette' (cassette not set up yet).
-    % direction is 'left', 'right', 'forward', 'backward', 'up', 'down'.
-    % magnitude is a positive scalar (microns).
-
+function id=moveButtonPressed(app,direction,magnitude)
+    wpAssertManualMotionAllowed(app);
+    validateattributes(magnitude,{'numeric'},{'scalar','real','finite','positive'});
+    id='';
     switch direction
-        case 'right';       unitVector = [ 1  0  0];
-        case 'left';        unitVector = [-1  0  0];
-        case 'forward';     unitVector = [ 0  1  0];
-        case 'backward';    unitVector = [ 0 -1  0];
-        case 'up';          unitVector = [ 0  0 -1];
-        case 'down';        unitVector = [ 0  0  1];
+        case 'up', moveZaxis_fast(app.hSI,-magnitude,'Type','relative','QueryBefore',true,'QueryAfter',true);
+        case 'down', moveZaxis_fast(app.hSI,magnitude,'Type','relative','QueryBefore',true,'QueryAfter',true);
+        case {'left','right','backward','forward'}
+            directions=struct('left',[-1 0],'right',[1 0],'backward',[0 -1],'forward',[0 1]);
+            stage=wpRequireStage(app); id=stage.moveBy(magnitude*directions.(direction));
+        otherwise, error('WPStage:Direction','Unknown movement direction.');
     end
-
-    relativeDest = magnitude * unitVector;
-    
-    if strcmpi(object, 'mask')
-        globalDest = app.hMask.Position + relativeDest;
-    elseif strcmpi(object, 'stage')
-        globalDest = app.hStage.Position + relativeDest;
-    end
-        
-    movementRequest(app, object, globalDest);
-
 end

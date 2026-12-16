@@ -174,8 +174,8 @@ The preview selects tiles/layers and marks connectors strictly longer than the
 threshold with dashed orange lines and length labels. Its threshold field updates
 the overlay without rebuilding paths; **Use plan threshold** restores the saved
 per-layer value. Highlighting does not change paths or laser state. This preview
-consumes the refactored plan directly; legacy `showScanMapping` still consumes
-`Stacks.ScanPaths` and does not use this metadata.
+consumes the refactored plan directly. The scan coordinator executes the same
+plan and preserves its per-segment laser mask.
 
 The session settings popup stores `Config.Scanning.BlankBeamInLargeJumps`
 (default false) and `JumpThreshold_um` (default 5 µm). The threshold is a

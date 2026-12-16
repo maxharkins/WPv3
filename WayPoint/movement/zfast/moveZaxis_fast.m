@@ -38,34 +38,6 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
             'Z move already in progress. Wait for completion before issuing a new move.');
     end
 
-    % Fast no-op path: if wrapper stage Z already equals requested sample-frame
-    % target, skip hardware position reads and move command entirely.
-    [cachedStageZ, hasCachedStageZ] = tryGetCachedStageZ(hSI_or_hSICtl);
-    if hasCachedStageZ && strcmp(frame, 'sample') && ~queryBefore && ~queryAfter
-        if strcmp(type, 'absolute')
-            zTargetFast = double(zValue);
-        else
-            zTargetFast = cachedStageZ + double(zValue);
-        end
-        if abs(zTargetFast - cachedStageZ) <= 1e-9
-            out = struct( ...
-                'zBefore', cachedStageZ, ...
-                'zTarget', zTargetFast, ...
-                'zAfter', cachedStageZ, ...
-                'deltaRequested', zTargetFast - cachedStageZ, ...
-                'deltaActual', 0, ...
-                'type', type, ...
-                'frame', frame, ...
-                'blocking', blocking, ...
-                'queryBefore', queryBefore, ...
-                'queryAfter', queryAfter, ...
-                'pollInterval_s', pollInterval, ...
-                'timeout_s', timeout, ...
-                'tMove_s', 0);
-            return;
-        end
-    end
-
     zBefore = zaxis_fast_readPosition(hMotors, frame, queryBefore);
     if strcmp(type, 'relative')
         zTarget = zBefore + double(zValue);
@@ -139,28 +111,4 @@ end
 function tf = isBoolLike(x)
 tf = (islogical(x) && isscalar(x)) || ...
     (isnumeric(x) && isscalar(x) && any(x == [0, 1]));
-end
-
-function [z, tf] = tryGetCachedStageZ(inputHandle)
-z = NaN;
-tf = false;
-try
-    if isstruct(inputHandle)
-        if ~isfield(inputHandle, 'hStage') || ~isfield(inputHandle.hStage, 'Position')
-            return;
-        end
-        pos = inputHandle.hStage.Position;
-    else
-        if ~isprop(inputHandle, 'hStage') || isempty(inputHandle.hStage)
-            return;
-        end
-        pos = inputHandle.hStage.Position;
-    end
-    if isnumeric(pos) && numel(pos) >= 3 && isfinite(pos(3))
-        z = double(pos(3));
-        tf = true;
-    end
-catch
-    tf = false;
-end
 end

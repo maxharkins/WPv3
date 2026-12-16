@@ -1,5 +1,5 @@
 function wpOpenSettings(app)
-% Session-only settings UI; zoom and Z order are not execution inputs yet.
+% Session objective, scan planning and Z traversal settings.
     if isappdata(app.UIFigure,'WPSettingsPanel')
         panel=getappdata(app.UIFigure,'WPSettingsPanel');
         if isgraphics(panel), figure(panel); return; end
@@ -38,7 +38,7 @@ function wpOpenSettings(app)
     uilabel(g,'Text','Scanning zoom bounds (×)');
     scanning=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
         'Value',app.Config.Scanning.Zoom,'ValueChangedFcn',@scanningChanged);
-    scanning.Tooltip='Tiling FOV and maximum galvo extent; execution not connected yet.';
+    scanning.Tooltip='Tiling FOV and galvo planning extent; slice again after changing.';
     uilabel(g,'Text','Scanning: start Z stack');
     uidropdown(g,'Items',{'Deep','Superficial'}, ...
         'Value',app.Config.Scanning.StartZStack,'ValueChangedFcn',@zChanged);

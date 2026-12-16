@@ -2,12 +2,12 @@
 
 This module provides a Z-only motion API that reuses existing ScanImage objects (`hSI` / `hSICtl`) and does not open a second serial connection.
 
-## WPv3 Integration (No `WP.mlapp` edits)
+## WayPoint integration
 
-- WPv3 movement/scanning code calls `moveZaxis_fast(...)` directly.
-- `hWP.hStage.Position(3)` is synchronized from measured/tracked Z during stage moves and scan execution.
-- This keeps app state consistent without adding methods to `WP.mlapp`.
-- During scanning, WPv3 re-anchors Z at startup, first layer per tile, and periodic/large-step checkpoints.
+- Manual Z and scanning call `moveZaxis_fast(app.hSI, ...)` directly.
+- Position readback and move completion come exclusively from ScanImage.
+- The XY `app.Stage` object has two coordinates and never caches Z.
+- Scanning queries Z before and after each layer move and verifies the readback.
 
 ## Sample vs Axes
 
@@ -45,9 +45,6 @@ Behavior:
 - `QueryAfter=true`: forces `hMotors.queryPosition([false false true], true)` before reading `zAfter`
 - `Blocking=true`: waits for move completion by polling `queryMoving()`
 - `Blocking=false`: sends move command and returns immediately
-- Fast no-op optimization: when input is a WP-style wrapper with
-  `hStage.Position(3)`, `Frame='sample'`, and target equals cached stage Z,
-  the function returns immediately (no move command) when both query flags are false.
 
 ## Copy/Paste Examples
 

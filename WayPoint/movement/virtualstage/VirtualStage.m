@@ -172,9 +172,9 @@ classdef VirtualStage < handle
         function service(obj)
             try
                 obj.PumpFcn();
-                obj.enqueue(@() obj.checkHealth());
+                if isvalid(obj), obj.enqueue(@() obj.checkHealth()); end
             catch err
-                obj.transportLost(err.message);
+                if isvalid(obj), obj.transportLost(err.message); end
             end
         end
         function transportLost(obj,reason)
@@ -274,11 +274,13 @@ classdef VirtualStage < handle
             if obj.Dispatching, return; end
             obj.Dispatching=true;
             cleanup=onCleanup(@() obj.endDispatch());
-            while ~isempty(obj.Queue)
+            while isvalid(obj) && ~isempty(obj.Queue)
                 action=obj.Queue{1}; obj.Queue(1)=[]; action();
             end
         end
-        function endDispatch(obj), obj.Dispatching=false; end
+        function endDispatch(obj)
+            if isvalid(obj), obj.Dispatching=false; end
+        end
         function c=command(obj,id)
             id=char(id);
             if ~obj.Commands.isKey(id), error('VirtualStage:UnknownCommand','Unknown command ID.'); end
@@ -313,7 +315,7 @@ classdef VirtualStage < handle
                 end
                 obj.HeartbeatAt=obj.Clock();
                 obj.applySnapshot(m);
-                obj.finish(m.CommandID,struct('Status','Succeeded','Code','Connected'),{});
+                if isvalid(obj), obj.finish(m.CommandID,struct('Status','Succeeded','Code','Connected'),{}); end
                 return;
             end
             % Failed connects may precede establishment of any worker session.
@@ -434,12 +436,15 @@ classdef VirtualStage < handle
             obj.publish(prev,id,result,names);
         end
         function ack(obj,id)
+            if ~isvalid(obj), return; end
             obj.send(struct('ProtocolVersion',1,'ClientID',obj.ClientID, ...
                 'SessionID',obj.SessionID,'CommandType','ackResult','CommandID',id));
         end
         function resolveUnknown(obj,reason,except)
+            if ~isvalid(obj), return; end
             ids=obj.Commands.keys;
             for k=1:numel(ids)
+                if ~isvalid(obj), return; end
                 c=obj.Commands(ids{k});
                 if isempty(c.Result) && ~strcmp(ids{k},except)
                     obj.finish(ids{k},struct('Status','UnknownOutcome', ...
@@ -482,10 +487,11 @@ classdef VirtualStage < handle
             obj.LocalRevision=obj.LocalRevision+1;
             data=VirtualStageEventData(current,prev,obj.LocalRevision,id,result);
             for k=1:numel(names)
+                if ~isvalid(obj), return; end
                 try
                     notify(obj,names{k},data);
                 catch err
-                    warning('VirtualStage:Listener','%s',err.message);
+                    if isvalid(obj), warning('VirtualStage:Listener','%s',err.message); end
                 end
             end
         end

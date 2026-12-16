@@ -1,4 +1,4 @@
-function [x_theta, y_theta, model] = micronsToDegrees(x_um, y_um, model)
+function [x_theta, y_theta, model] = micronsToDegrees(x_um, y_um, model, objectiveId)
 %micronsToDegrees Map (x_um, y_um) [µm] -> (x_theta, y_theta) [deg]
 % using a global geometric calibration independent of zoom.
 %
@@ -10,6 +10,7 @@ function [x_theta, y_theta, model] = micronsToDegrees(x_um, y_um, model)
 %   [xt, yt] = micronsToDegrees(x_um, y_um);           % auto-calibrate
 %   [xt, yt] = micronsToDegrees(x_um, y_um, model);    % reuse model
 %   [~, ~, model] = micronsToDegrees([], [], []);      % just get model
+%   [~, ~, model] = micronsToDegrees([], [], [], objectiveId); % explicit session objective
 %
 % NOTES
 %   - x_um, y_um can be scalars or arrays; output matches their size.
@@ -20,8 +21,9 @@ function [x_theta, y_theta, model] = micronsToDegrees(x_um, y_um, model)
 %   - FOVmicrons(z) is given by your zoom2microns(z).
 %   - FOVdegrees(z) uses the same constants you used in getMicronsPerDegree.
 
+    if nargin < 4, objectiveId=[]; end
     if nargin < 3 || isempty(model)
-        model = calibrate_um_to_deg(); % build once; reuse thereafter for speed
+        model = calibrate_um_to_deg([],objectiveId); % build once; reuse thereafter for speed
     end
 
     % Vectorized mapping from µm -> degrees via the fitted theta(x)
@@ -34,7 +36,7 @@ end
 
 % ---------- helpers ----------
 
-function model = calibrate_um_to_deg(zoomGrid)
+function model = calibrate_um_to_deg(zoomGrid,objectiveId)
 % Build the (x_edge, theta_edge) dataset across zoom and fit the model.
 % You can edit zoomGrid to reflect your scanner's practical range.
 
@@ -43,9 +45,12 @@ function model = calibrate_um_to_deg(zoomGrid)
     end
 
     % Gather half-FOV endpoints across zooms (symmetry ⇒ use +x only)
-    % zoom2microns accepts vectors. Read the selected objective once rather
-    % than reloading its profile/preferences for every calibration sample.
-    x_edge_um   = zoom2microns(zoomGrid)/2;                       % [µm]
+    % Capture the session objective explicitly for plan execution; other
+    % callers retain the selected-preference default.
+    if isempty(objectiveId), profile=wpObjectiveProfile();
+    else, profile=wpObjectiveProfile(objectiveId); end
+    if isempty(profile.Coefficient_um), error('WPOptics:Uncalibrated','Selected objective needs calibration.'); end
+    x_edge_um   = profile.Coefficient_um./zoomGrid/2;                       % [µm]
     theta_edge  = deg2rad_local(localFOVdeg(zoomGrid)/2);          % [rad]
 
     % Fit the odd rational model: theta = (a1*x + a3*x^3) / (1 + c2*x^2)

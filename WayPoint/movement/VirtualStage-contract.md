@@ -3,7 +3,8 @@
 Status: contract, version 1. The standalone [MATLAB client](virtualstage/README.md)
 implements the cached model and client protocol. The [external Micro-Manager
 worker and TCP transport](virtualstage/worker/README.md) implement hardware ownership
-and the connection. Migration of existing application stage control remains separate work.
+and the connection. The WayPoint interface and plan coordinator use `app.Stage`
+for XY and ScanImage for Z; see [integration](virtualstage/integration.md).
 
 ## Ownership and scope
 

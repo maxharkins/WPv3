@@ -27,13 +27,14 @@ function initializeApp(hWP)
 
     assignSettings(hWP)
 
-    initializeStage(hWP)
+    setupVirtualStage(hWP)
 end
 
 function cfg = getConfig()
     cfg = [];
 
     cfg.WorkspaceDir = getWorkspaceDir();
+    cfg.Stage=struct('Port',48231,'Token',getenv('WP_STAGE_TOKEN'));
 
     cfg.CacheDir = fullfile(cfg.WorkspaceDir, 'cache'); 
     if ~isfolder(cfg.CacheDir)
@@ -69,8 +70,3 @@ end
 function assignSettings(obj)
 
 end
-
-function initializeStage(obj)
-
-end
-

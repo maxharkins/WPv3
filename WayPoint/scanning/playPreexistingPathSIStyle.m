@@ -46,6 +46,7 @@ p.addParameter('TurnAngle_deg', 45, @(x) isnumeric(x) && isscalar(x) && x > 0 &&
 p.addParameter('TurnBlank_s', 0, @(x) isnumeric(x) && isscalar(x) && x >= 0);
 p.addParameter('AllowUnsyncedBeam', false, @(x) islogical(x) || ismember(x, [0 1]));
 p.addParameter('OptimizeAO', false, @(x) islogical(x) || ismember(x, [0 1]));
+p.addParameter('ServiceFcn', [], @(x) isempty(x) || isa(x,'function_handle'));
 p.addParameter('ParkWhenDone', false, @(x) islogical(x) || ismember(x, [0 1]));
 p.parse(varargin{:});
 
@@ -274,14 +275,28 @@ tAO.createAOVoltageChan(dev, chans);
 tAO.cfgSampClkTiming(Fs, 'DAQmx_Val_FiniteSamps', N);
 tAO.writeAnalogData(Vao, 0, false);
 
+if ~isempty(p.Results.ServiceFcn) && ~ismethod(tAO,'isTaskDone')
+    error('WPScan:DAQPolling','The NI task API must support nonblocking isTaskDone polling.');
+end
+
+if ~isempty(p.Results.ServiceFcn)
+    % Waveform construction can outlast a lease. Revalidate before enabling
+    % either the beam or the finite AO task, not only after output starts.
+    drawnow; p.Results.ServiceFcn();
+end
+
 if strcmp(beamMode, 'software_fallback')
     try, bh.setPowerFraction(pf); catch, end %#ok<TRYNC>
 end
 
-tic;
+playbackClock=tic;
 tAO.start();
-tAO.waitUntilTaskDone();
-elapsed_s = toc;
+if isempty(p.Results.ServiceFcn)
+    tAO.waitUntilTaskDone();
+else
+    wpWaitForPlayback(tAO,N/Fs,p.Results.ServiceFcn);
+end
+elapsed_s = toc(playbackClock);
 
 for k = 1:numel(hAOList)
     if didUnreserve(k)
