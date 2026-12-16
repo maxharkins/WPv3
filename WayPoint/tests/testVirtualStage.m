@@ -79,6 +79,14 @@ function testVirtualStage()
     assert(strcmp(sent{end}.CommandType,'stop'));
     stage.transportLost('test loss');
     assert(strcmp(stage.getResult(id3).Status,'UnknownOutcome'));
+    % A COMP failure is delivered even before a worker session is established.
+    failed=VirtualStage(@send,'Clock',@clock,'StartTimer',false);
+    failedCleanup=onCleanup(@() delete(failed));
+    failedID=failed.connect();
+    failed.receive(struct('Type','Result','SessionID','failed-session','CommandID',failedID, ...
+        'Result',struct('Status','Rejected','Code','COMPVerificationFailed','Message','COMP readback was 1')));
+    assert(strcmp(failed.ConnectionState,'Faulted') && ~failed.IsReady);
+    assert(strcmp(failed.LastError.Code,'COMPVerificationFailed'));
     fprintf('testVirtualStage passed\n');
     function send(e), sent{end+1}=e; end
     function t=clock(), t=now; end

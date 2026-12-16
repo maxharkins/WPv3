@@ -6,7 +6,8 @@ writable XYZ `hStage` or open controller serial ports. Z remains with ScanImage.
 
 ```matlab
 addpath('WayPoint/movement/virtualstage');
-stage = VirtualStage(@enqueueWorkerMessage, 'PumpFcn', @pollWorkerMessages);
+transport = VirtualStageTransport(48231, 'waypoint-local-simulator-token');
+stage = transport.Stage;
 listener = addlistener(stage, 'PositionChanged', ...
     @(~, e) disp(e.State.Position));
 connectionID = stage.connect();
@@ -14,31 +15,30 @@ connectionID = stage.connect();
 moveID = stage.moveTo([100 200]);
 result = stage.waitForMove(moveID, 10); % explicit acquisition wait only
 % Inspect result.Status and result.CompletionQuality before acquisition.
-delete(stage); % worker must enforce client lease expiry independently
+delete(transport); % releases transport and owned stage; worker enforces lease expiry
 ```
 
-`enqueueWorkerMessage` and `pollWorkerMessages` are application-provided transport
-functions, not included hardware functions. The send callback must enqueue quickly
-without waiting for hardware. The pump must be nonblocking. A transport calls
-`stage.receive(decodedStruct)` for incoming messages and
-`stage.transportLost(reason)` on unrecoverable loss. The default 100 ms MATLAB
-service timer pumps messages and checks freshness. MATLAB must be able to dispatch
-callbacks (`drawnow` in long-running application loops). Delete the stage to
-release its timer; explicit `disconnect` is the normal asynchronous shutdown path.
+Start the [external worker](worker/README.md) before connecting. It includes a
+simulator that requires no Micro-Manager installation. `VirtualStageTransport`
+provides nonblocking loopback TCP, JSON framing, per-response round-trip freshness
+bounds, lease renewal and reconnection. Keep the transport handle alive alongside
+the stage. The worker sets and verifies **COMP=0 before every ready handshake**.
 
-The external Micro-Manager worker, its launcher, concrete IPC transport, controller
-configuration and application/UI migration are not implemented by this client.
-The worker must perform the hardware polling, relative-target resolution, limit
-validation, settling, stop, command deduplication, ledger retention, client lease
-renewal/recovery and hardware identity verification specified in the contract.
-No client method calls Micro-Manager in the MATLAB process. Until a worker transport
-is supplied, the object can only be exercised with synthetic messages.
+The injectable `VirtualStage(sendFcn, 'PumpFcn', pumpFcn)` API remains available
+for tests and other transports. The send callback must enqueue without waiting
+for hardware; the pump must be nonblocking. Incoming decoded messages are passed
+to `stage.receive`; unrecoverable loss calls `stage.transportLost`.
+
+The default 100 ms MATLAB service timer pumps transport messages and checks
+freshness. Long MATLAB operations must service callbacks. Explicit `disconnect`
+is the normal asynchronous shutdown path; wait for its result before deleting the
+transport. Legacy UI/XYZ stage migration remains separate from this XY client.
 
 ## Worker message schema
 
 Every post-handshake message includes `SessionID`. A new session is accepted only
-through a `Handshake` tied to an outstanding `connect` command. The transport must
-validate worker identity/configuration before setting `Validated=true`. The worker
+through a `Handshake` tied to an outstanding `connect` command. The worker must
+validate controller identity/configuration and COMP readback before setting `Validated=true`. The worker
 must not advertise a usable reference or `SettingsValid` until verified.
 
 - `Handshake`: `CommandID`, `ProtocolVersion=1`, `Validated`, `SessionID`, plus

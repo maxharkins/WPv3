@@ -1,0 +1,2 @@
+# Match this Core API version to the installed Micro-Manager device adapters.
+pymmcore==12.5.1.75.0

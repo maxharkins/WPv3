@@ -1,8 +1,9 @@
 # VirtualStage state and command contract
 
 Status: contract, version 1. The standalone [MATLAB client](virtualstage/README.md)
-implements the cached model and client protocol. The external worker and migration
-of existing application stage control remain separate implementation work.
+implements the cached model and client protocol. The [external Micro-Manager
+worker and TCP transport](virtualstage/worker/README.md) implement hardware ownership
+and the connection. Migration of existing application stage control remains separate work.
 
 ## Ownership and scope
 
@@ -18,6 +19,10 @@ directly. The worker serializes Core calls; an independent worker heartbeat must
 continue even when a hardware call stalls. A heartbeat does not prove hardware
 health. Hardware calls must have bounded timeouts; a blocked adapter may prevent
 prompt stop execution and must be reported as such.
+
+During initialization and every connect, the worker must set stage **COMP to 0**
+and verify zero readback before sending a ready handshake. Failure must report
+`COMPVerificationFailed`; the connection cannot become ready.
 
 The worker loads only the configured XY controller and required dependencies.
 ScanImage retains ownership of Z and acquisition hardware. Graphics, FOV dimensions,

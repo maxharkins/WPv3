@@ -105,7 +105,7 @@ classdef VirtualStage < handle
                 c = obj.Commands(obj.ConnectID);
                 if isempty(c.Result), id = obj.ConnectID; return; end
             end
-            id = obj.submit('connect',struct());
+            id = obj.submit('connect',struct('KnownCommandIDs',{obj.Commands.keys}));
             obj.ConnectID = id;
         end
         function id = disconnect(obj), id = obj.submit('disconnect',struct()); end
@@ -315,6 +315,21 @@ classdef VirtualStage < handle
                 obj.applySnapshot(m);
                 obj.finish(m.CommandID,struct('Status','Succeeded','Code','Connected'),{});
                 return;
+            end
+            % Failed connects may precede establishment of any worker session.
+            if strcmp(m.Type,'Result') && obj.Commands.isKey(m.CommandID)
+                pending=obj.Commands(m.CommandID);
+                if strcmp(pending.Envelope.CommandType,'connect') && isempty(pending.Result)
+                    prev=obj.State;
+                    if strcmp(m.Result.Code,'COMPVerificationFailed')
+                        obj.Cache.ConnectionState='Faulted';
+                    else
+                        obj.Cache.ConnectionState='Reconnecting';
+                    end
+                    obj.Cache.LastError=m.Result;
+                    obj.finish(m.CommandID,m.Result,{},prev);
+                    return;
+                end
             end
             if ~isfield(m,'SessionID') || ~strcmp(m.SessionID,obj.SessionID) || isempty(obj.SessionID), return; end
             switch m.Type

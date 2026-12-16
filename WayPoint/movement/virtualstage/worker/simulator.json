@@ -1,0 +1,6 @@
+{
+  "simulate": true,
+  "token": "waypoint-local-simulator-token",
+  "travel_limits_verified": true,
+  "settings": {"SoftLimits_um": [[-1000, 1000], [-1000, 1000]]}
+}

@@ -1,0 +1,20 @@
+{
+  "simulate": false,
+  "token": "REPLACE-WITH-A-RANDOM-LOCAL-TOKEN",
+  "adapter_paths": ["C:/Program Files/Micro-Manager-2.0"],
+  "xy_label": "XY",
+  "devices": [
+    {"label": "XY", "adapter": "REPLACE", "device": "REPLACE"}
+  ],
+  "pre_init_properties": [],
+  "identity_properties": [],
+  "comp_property": {"device": "XY", "property": "COMP"},
+  "limit_properties": [],
+  "initialization_audited_no_motion": false,
+  "travel_limits_verified": false,
+  "position_source": "Unknown",
+  "feedback_verified": false,
+  "stop_supported": false,
+  "core_timeout_ms": 1000,
+  "settings": {"SoftLimits_um": null}
+}

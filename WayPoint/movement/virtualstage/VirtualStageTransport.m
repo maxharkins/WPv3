@@ -1,0 +1,162 @@
+classdef VirtualStageTransport < handle
+    % Nonblocking loopback TCP JSON transport; owns its VirtualStage instance.
+    properties (SetAccess = private)
+        Stage
+        Port
+    end
+    properties (Access = private)
+        Token
+        Channel = []
+        Outgoing = {}
+        WriteBuffer = []
+        Incoming = uint8([])
+        Epoch
+        NextConnect = 0
+        SyncNonce = ''
+        SyncStarted = 0
+        NextSync = 0
+        ConnectStarted = 0
+        Closed = false
+        Pumping = false
+        HandshakeReady = false
+        ConnectCommandID = ''
+    end
+    methods
+        function obj=VirtualStageTransport(port,token,varargin)
+            validateattributes(port,{'numeric'},{'scalar','integer','>=',1,'<=',65535});
+            validateattributes(token,{'char'},{'row'});
+            if numel(token)<16, error('VirtualStage:Token','Token must have at least 16 characters.'); end
+            obj.Port=port; obj.Token=token; obj.Epoch=tic;
+            obj.Stage=VirtualStage(@(e) obj.send(e),'PumpFcn',@() obj.pump(),varargin{:});
+        end
+        function delete(obj)
+            obj.Closed=true;
+            obj.closeSocket();
+            if ~isempty(obj.Stage) && isvalid(obj.Stage), delete(obj.Stage); end
+        end
+        function pump(obj)
+            if obj.Closed || obj.Pumping, return; end
+            obj.Pumping=true;
+            cleanup=onCleanup(@() obj.endPump());
+            now=toc(obj.Epoch);
+            try
+                if strcmp(obj.Stage.ConnectionState,'Reconnecting') && now>=obj.NextConnect
+                    obj.NextConnect=now+1;
+                    obj.Stage.connect();
+                end
+                if isempty(obj.Channel)
+                    if now<obj.NextConnect, return; end
+                    if isempty(obj.Outgoing)
+                        if ~strcmp(obj.Stage.ConnectionState,'Reconnecting'), return; end
+                        obj.Stage.connect();
+                    end
+                    obj.Channel=java.nio.channels.SocketChannel.open();
+                    obj.Channel.configureBlocking(false);
+                    obj.Channel.connect(java.net.InetSocketAddress('127.0.0.1',obj.Port));
+                    obj.ConnectStarted=now;
+                end
+                if ~obj.Channel.isConnected()
+                    if ~obj.Channel.finishConnect()
+                        if now-obj.ConnectStarted>2, error('VirtualStage:ConnectTimeout','TCP connect timed out.'); end
+                        return;
+                    end
+                end
+                % Pull responses are bounded by their own measured round trip.
+                % A previous heartbeat RTT cannot bound a delayed pushed snapshot.
+                if isempty(obj.SyncNonce) && now>=obj.NextSync
+                    obj.SyncNonce=char(java.util.UUID.randomUUID());
+                    obj.SyncStarted=now;
+                    obj.Outgoing{end+1}=struct('Type','Sync','Nonce',obj.SyncNonce,'ClientID',obj.Stage.ClientID);
+                elseif ~isempty(obj.SyncNonce) && now-obj.SyncStarted>1
+                    error('VirtualStage:SyncTimeout','Worker synchronization timed out.');
+                end
+                for k=1:128
+                    if isempty(obj.WriteBuffer)
+                        if isempty(obj.Outgoing), break; end
+                        message=obj.Outgoing{1}; obj.Outgoing(1)=[];
+                        bytes=unicode2native([jsonencode(struct('Token',obj.Token,'Message',message)) newline],'UTF-8');
+                        obj.WriteBuffer=java.nio.ByteBuffer.wrap(typecast(uint8(bytes),'int8'));
+                    end
+                    obj.Channel.write(obj.WriteBuffer);
+                    if obj.WriteBuffer.hasRemaining(), break; end
+                    obj.WriteBuffer=[];
+                end
+                buffer=java.nio.ByteBuffer.allocate(65536);
+                for k=1:64
+                    buffer.clear(); count=obj.Channel.read(buffer);
+                    if count<0, error('VirtualStage:EOF','Worker disconnected.'); end
+                    if count==0, break; end
+                    bytes=typecast(buffer.array(),'uint8');
+                    obj.Incoming=[obj.Incoming reshape(bytes(1:count),1,[])];
+                    if numel(obj.Incoming)>4*1024*1024, error('VirtualStage:Frame','Worker frame too large.'); end
+                end
+                while true
+                    ending=find(obj.Incoming==10,1);
+                    if isempty(ending), break; end
+                    packet=jsondecode(native2unicode(obj.Incoming(1:ending-1),'UTF-8'));
+                    obj.Incoming(1:ending)=[];
+                    if ~strcmp(packet.Type,'Sync') || ~strcmp(packet.Nonce,obj.SyncNonce)
+                        error('VirtualStage:Protocol','Unexpected synchronization response.');
+                    end
+                    elapsed=toc(obj.Epoch)-obj.SyncStarted;
+                    obj.SyncNonce=''; obj.NextSync=toc(obj.Epoch)+0.05;
+                    if elapsed>1, error('VirtualStage:StaleTransport','Response exceeded transport deadline.'); end
+                    messages=packet.Messages;
+                    if ~iscell(messages), messages=num2cell(messages); end
+                    for j=1:numel(messages)
+                        m=messages{j};
+                        if isfield(m,'State')
+                            if isempty(m.SampleAge_s), m.SampleAge_s=Inf; end
+                            m.TransportDelayBound_s=elapsed;
+                            m.State.Position=obj.restoreXY(m.State.Position);
+                            m.State.TargetPosition=obj.restoreXY(m.State.TargetPosition);
+                        end
+                        if strcmp(m.Type,'Handshake')
+                            obj.Stage.receive(m);
+                            obj.HandshakeReady=true;
+                        elseif obj.HandshakeReady || (strcmp(m.Type,'Result') && strcmp(m.CommandID,obj.ConnectCommandID))
+                            % Ordinary snapshots cannot restore readiness before
+                            % the controlling-client lease has been reacquired.
+                            obj.Stage.receive(m);
+                        end
+                    end
+                end
+                if strcmp(obj.Stage.ConnectionState,'Connecting') && now-obj.ConnectStarted>5
+                    error('VirtualStage:HandshakeTimeout','Worker did not complete the hardware handshake.');
+                end
+            catch err
+                obj.closeSocket(); obj.NextConnect=toc(obj.Epoch)+0.5;
+                obj.Stage.transportLost(err.message);
+            end
+        end
+    end
+    methods (Access = private)
+        function send(obj,e)
+            if obj.Closed, error('VirtualStage:TransportClosed','Transport has been deleted.'); end
+            if numel(obj.Outgoing)>512, error('VirtualStage:Backpressure','Transport queue is full.'); end
+            if isfield(e,'CommandType') && strcmp(e.CommandType,'connect')
+                obj.HandshakeReady=false; obj.ConnectStarted=toc(obj.Epoch);
+                obj.ConnectCommandID=e.CommandID;
+            end
+            obj.Outgoing{end+1}=e;
+        end
+        function endPump(obj), obj.Pumping=false; end
+        function closeSocket(obj)
+            if ~isempty(obj.Channel)
+                try
+                    obj.Channel.close();
+                catch
+                    % Closing an already failed socket is best effort.
+                end
+            end
+            obj.Channel=[]; obj.Outgoing={}; obj.WriteBuffer=[];
+            obj.Incoming=uint8([]); obj.SyncNonce=''; obj.HandshakeReady=false;
+        end
+    end
+    methods (Static, Access = private)
+        function value=restoreXY(value)
+            if isempty(value), value=[NaN NaN]; end
+            value=reshape(value,1,[]);
+        end
+    end
+end
