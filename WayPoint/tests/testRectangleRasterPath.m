@@ -6,7 +6,7 @@ function testRectangleRasterPath()
     assert(isequal(p,expected) && info.RowCounts==4);
     assert(all(info.LaserOn) && numel(info.LaserOn)==size(p,1)-1);
     assert(isequal(size(info.ConnectorSegmentIndices),[0 1]));
-    assert(isempty(info.ConnectorLengths_um) && info.JumpThreshold_um==2.5);
+    assert(isempty(info.ConnectorLengths_um) && info.JumpThreshold_um==5);
     % Tall merged run: same pitch, no rasterization into individual pixels.
     [p,info]=getRectangleRasterPath([3 2 6 4],.25);
     assert(info.RowCounts==16 && size(p,1)==32);
@@ -32,6 +32,12 @@ function testRectangleRasterPath()
         JumpThreshold_um=0);
     assert(isequal(q,p) && custom.JumpThreshold_um==0);
     assert(isequal(custom.ConnectorLengths_um,info.ConnectorLengths_um));
+    [~,blanked]=getRectangleRasterPath([0 .5 4 1;10 .5 4 1],.5,[2 .75], ...
+        JumpThreshold_um=info.ConnectorLengths_um,BlankBeamInLargeJumps=true);
+    assert(all(blanked.LaserOn)); % equality is not a large jump
+    [~,blanked]=getRectangleRasterPath([0 .5 4 1;10 .5 4 1],.5,[2 .75], ...
+        JumpThreshold_um=0,BlankBeamInLargeJumps=true);
+    assert(isequal(find(~blanked.LaserOn),info.ConnectorSegmentIndices));
     % A thin clipped fragment with no grid line still receives one scan pass.
     [p,info]=getRectangleRasterPath([0 .01 2 .01],1);
     assert(isequal(p,[-1 .01;1 .01]) && info.MidpointFallback);

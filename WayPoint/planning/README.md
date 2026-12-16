@@ -126,8 +126,9 @@ See [build instructions and examples](../native/visitorder2d/README.md).
 `[centerX centerY width height]` rectangles into a single endpoint-only polyline.
 Horizontal passes alternate direction; vertical turns connect at the left/right
 bounds. Entry corner is selected nearest the preceding endpoint. Rectangle
-order is preserved. All connections, including between disconnected rectangles,
-remain laser on as requested. There is no smoothing, timing, sample resampling,
+order is preserved. Connections default to laser on. With
+`BlankBeamInLargeJumps=true`, `info.LaserOn` marks only inter-rectangle connectors
+strictly longer than `JumpThreshold_um` off. There is no smoothing, timing, sample resampling,
 or hardware execution here.
 
 ```matlab
@@ -155,13 +156,13 @@ rectangles: segment `i` joins `pathXY(i,:)` to `pathXY(i+1,:)`.
 `ConnectorLengths_um` contains the corresponding actual endpoint distances,
 excluding internal raster turns and any approach from `startXY`. Both are empty
 column vectors for zero or one rectangle. `JumpThreshold_um` defaults to
-`10*hatchSpacing`; pass an explicit nonnegative distance to override it.
+5 µm; pass an explicit nonnegative distance to override it.
 
 `sliceObject` retains this metadata in `plan.Tiles(t).PathInfo{k}`, aligned with
 `PathsXY_um{k}` and the ordered rectangles. Preview the resulting plan with:
 
 ```matlab
-plan = sliceObject(object, cfg); % threshold = 10*object.ScanSettings.scan_hatch_spacing_um
+plan = sliceObject(object, cfg); % default threshold = 5 µm
 showScanPlan(plan);
 % Optional threshold in microns, saved with each layer:
 plan = sliceObject(object, cfg, JumpThreshold_um=25);
@@ -175,3 +176,13 @@ the overlay without rebuilding paths; **Use plan threshold** restores the saved
 per-layer value. Highlighting does not change paths or laser state. This preview
 consumes the refactored plan directly; legacy `showScanMapping` still consumes
 `Stacks.ScanPaths` and does not use this metadata.
+
+The session settings popup stores `Config.Scanning.BlankBeamInLargeJumps`
+(default false) and `JumpThreshold_um` (default 5 µm). The threshold is a
+user-selected distance in microns, independent of hatch spacing.
+`sliceObject(object,cfg)` uses these scanning settings to build
+`PathInfo{k}.LaserOn`; an explicit `JumpThreshold_um` argument overrides the
+configured distance.
+The mask describes planned beam state only: legacy hardware playback is not
+connected to the new plan's laser mask yet. Changing the preview threshold
+changes highlighting only; rebuild the plan to change its blanking mask.

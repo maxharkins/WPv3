@@ -3,9 +3,10 @@ function [plan, stagePath] = sliceObject(object, cfg, options)
 % Meshes retain their occupied physical Z layers. Polygons and binary images
 % produce one template at Z=0; extrusion/Z placement is a separate operation.
 % Tiles(t).PathsXY_um{k} is relative to Tiles(t).XY at Tiles(t).Z(k).
-% Connections remain laser on. This function performs no hardware execution.
+% cfg.Scanning.BlankBeamInLargeJumps controls the per-segment laser mask.
+% This function performs no hardware execution.
 % Tiles(t).PathInfo{k} retains raster/connector metadata for PathsXY_um{k}.
-% JumpThreshold_um defaults to 10 times this object's hatch spacing.
+% JumpThreshold_um defaults to cfg.Scanning.JumpThreshold_um, or 5 µm.
     arguments
         object (1,1) struct
         cfg (1,1) struct
@@ -29,6 +30,17 @@ function [plan, stagePath] = sliceObject(object, cfg, options)
     validateattributes(fieldSize,{'numeric'},{'scalar','real','finite','positive'});
     pitch=settings.scan_hatch_spacing_um;
     validateattributes(pitch,{'numeric'},{'scalar','real','finite','positive'});
+    threshold=5;blankJumps=false;
+    if isfield(cfg,'Scanning')
+        if isfield(cfg.Scanning,'JumpThreshold_um')
+            threshold=cfg.Scanning.JumpThreshold_um;
+        end
+        if isfield(cfg.Scanning,'BlankBeamInLargeJumps')
+            blankJumps=cfg.Scanning.BlankBeamInLargeJumps;
+        end
+    end
+    if ~isempty(options.JumpThreshold_um),threshold=options.JumpThreshold_um;end
+    validateattributes(threshold,{'numeric'},{'scalar','real','finite','nonnegative'});
     if strcmp(kind,'mesh')
         [slices,cleanup]=slice3DObject(object); %#ok<ASGLU>
         % The returned plan owns in-memory geometry, not this temporary file.
@@ -51,7 +63,7 @@ function [plan, stagePath] = sliceObject(object, cfg, options)
             [~,order]=get2DHamiltonianPath(rects(:,1:2));
             [paths{k},pathInfo{k}]=getRectangleRasterPath(rects(order,:),pitch,[], ...
                 HatchOriginY=originY-tile.XY(2), ...
-                JumpThreshold_um=options.JumpThreshold_um);
+                JumpThreshold_um=threshold,BlankBeamInLargeJumps=blankJumps);
             orders{k}=order;
         end
         plan.Tiles(t).PathsXY_um=paths;

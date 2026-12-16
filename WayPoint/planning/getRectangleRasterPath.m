@@ -2,7 +2,7 @@ function [pathXY, info] = getRectangleRasterPath(rectangles, hatchSpacing, start
 %GETRECTANGLERASTERPATH Cornered serpentine rasters for ordered rectangles.
 % rectangles: Nx4 [centerX centerY width height], in microns.
 % pathXY: endpoint-only polyline in the same coordinate frame. All segments,
-% including vertical turns and connections between rectangles, are laser ON.
+% including vertical turns and connections between rectangles, default laser ON.
 % No smoothing, waveform sampling, hardware motion, or extra starting leg.
 % Rectangle order is preserved; entry corner is chosen nearest the previous
 % endpoint (or startXY). Default first entry is the minimum-X/minimum-Y corner
@@ -11,16 +11,18 @@ function [pathXY, info] = getRectangleRasterPath(rectangles, hatchSpacing, start
 % A rectangle containing no grid line gets one midpoint line, never dropped.
 % info.ConnectorSegmentIndices indexes segments pathXY(i,:) -> pathXY(i+1,:).
 % ConnectorLengths_um measures only transitions between consecutive rectangles.
-% JumpThreshold_um defaults to 10*hatchSpacing; it affects preview highlighting.
+% JumpThreshold_um defaults to 5 µm; it affects preview highlighting.
+% BlankBeamInLargeJumps marks connectors > JumpThreshold_um laser OFF in info.
     arguments
         rectangles {mustBeNumeric,mustBeReal}
         hatchSpacing (1,1) double {mustBeFinite,mustBePositive}
         startXY = []
         options.HatchOriginY (1,1) double {mustBeFinite} = 0
         options.JumpThreshold_um = []
+        options.BlankBeamInLargeJumps (1,1) logical = false
     end
     threshold=options.JumpThreshold_um;
-    if isempty(threshold),threshold=10*hatchSpacing;end
+    if isempty(threshold),threshold=5;end
     validateattributes(threshold,{'numeric'},{'scalar','real','finite','nonnegative'});
     validateattributes(rectangles,{'single','double'},{'2d','ncols',4,'finite','nonsparse'});
     rectangles=double(rectangles);
@@ -38,12 +40,18 @@ function [pathXY, info] = getRectangleRasterPath(rectangles, hatchSpacing, start
     if nargout>=2
         connectors=ranges(1:end-1,2);
         delta=pathXY(connectors+1,:)-pathXY(connectors,:);
+        lengths=hypot(delta(:,1),delta(:,2));
+        laserOn=true(max(0,size(pathXY,1)-1),1);
+        if options.BlankBeamInLargeJumps
+            laserOn(connectors(lengths>threshold))=false;
+        end
         info=struct('RowCounts',counts,'VertexRanges',ranges, ...
             'MidpointFallback',fallback,'HatchSpacing_um',hatchSpacing, ...
             'HatchOriginY_um',options.HatchOriginY, ...
             'ConnectorSegmentIndices',connectors, ...
-            'ConnectorLengths_um',hypot(delta(:,1),delta(:,2)), ...
+            'ConnectorLengths_um',lengths, ...
             'JumpThreshold_um',threshold, ...
-            'LaserOn',true(max(0,size(pathXY,1)-1),1));
+            'BlankBeamInLargeJumps',options.BlankBeamInLargeJumps, ...
+            'LaserOn',laserOn);
     end
 end

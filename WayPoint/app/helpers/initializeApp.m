@@ -11,7 +11,8 @@ function initializeApp(hWP)
     profile = wpObjectiveProfile();
     hWP.Config.ObjectiveId = profile.Id;
     hWP.Config.Imaging = struct('Zoom',1.3);
-    hWP.Config.Scanning = struct('Zoom',1.3,'StartZStack','Deep');
+    hWP.Config.Scanning = struct('Zoom',1.3,'StartZStack','Deep', ...
+        'BlankBeamInLargeJumps',false,'JumpThreshold_um',5);
     hWP.SettingsPushTool.ClickedCallback = @(~,~) wpOpenSettings(hWP);
     hWP.SettingsPushTool.Tooltip = 'Objective, zoom and scanning settings';
     hWP.PowerCalibrationPushTool.ClickedCallback = @(~,~) handleCalibratePockelCellButton(hWP);

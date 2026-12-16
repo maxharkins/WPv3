@@ -18,6 +18,15 @@ function testScanPlanPreview()
     custom=sliceObject(object,struct(),FieldSize_um=100,JumpThreshold_um=20);
     assert(custom.Tiles(1).PathInfo{1}.JumpThreshold_um==20);
     assert(isequal(custom.Tiles(1).PathsXY_um{1},xy));
+    cfg=struct('Scanning',struct('BlankBeamInLargeJumps',true, ...
+        'JumpThreshold_um',1));
+    blanked=sliceObject(object,cfg,FieldSize_um=100);
+    maskInfo=blanked.Tiles(1).PathInfo{1};
+    assert(maskInfo.JumpThreshold_um==1 && maskInfo.BlankBeamInLargeJumps);
+    expected=true(size(info.LaserOn));
+    expected(indices(info.ConnectorLengths_um>1))=false;
+    assert(isequal(maskInfo.LaserOn,expected));
+    assert(isequal(blanked.Tiles(1).PathsXY_um{1},xy));
     fig=showScanPlan(plan,Visible="off");guard=onCleanup(@()delete(fig)); %#ok<NASGU>
     field=findall(fig,'Tag','WPJumpThreshold');
     usePlan=findall(fig,'Tag','WPUsePlanThreshold');
@@ -29,7 +38,7 @@ function testScanPlanPreview()
     field.ValueChangedFcn(field,[]);
     overlay=findall(fig,'Tag','WPLongConnectors');
     assert(~usePlan.Value && ~any(isfinite(overlay.XData)));
-    % Zero highlights every nonzero connector; restoring plan resets to 10*pitch.
+    % Zero highlights every nonzero connector; restoring plan resets to 5 µm.
     field.Value=0;field.ValueChangedFcn(field,[]);
     overlay=findall(fig,'Tag','WPLongConnectors');
     assert(sum(isfinite(overlay.XData))==2*sum(info.ConnectorLengths_um>0));

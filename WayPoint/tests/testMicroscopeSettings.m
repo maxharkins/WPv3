@@ -22,8 +22,17 @@ function testMicroscopeSettings()
     dropdown=findall(panel,'Type','uidropdown');dropdown.Value='Superficial';
     dropdown.ValueChangedFcn(dropdown,[]);
     assert(strcmp(app.Config.Scanning.StartZStack,'Superficial'));
+    blank=findall(panel,'Tag','WPBlankBeamInLargeJumps');
+    threshold=findall(panel,'Tag','WPJumpThresholdDistance');
+    assert(~blank.Value && threshold.Value==5);
+    blank.Value=true;blank.ValueChangedFcn(blank,[]);
+    threshold.Value=20;threshold.ValueChangedFcn(threshold,[]);
+    assert(app.Config.Scanning.BlankBeamInLargeJumps);
+    assert(app.Config.Scanning.JumpThreshold_um==20);
     delete(panel);wpOpenSettings(app);
     replacement=getappdata(app.UIFigure,'WPSettingsPanel');
+    assert(findall(replacement,'Tag','WPBlankBeamInLargeJumps').Value);
+    assert(findall(replacement,'Tag','WPJumpThresholdDistance').Value==20);
     delete(app.UIFigure);
     assert(~isgraphics(replacement));
     disp('PASS: settings selection, independent zooms and objective power invalidation');

@@ -4,14 +4,20 @@ function wpOpenSettings(app)
         panel=getappdata(app.UIFigure,'WPSettingsPanel');
         if isgraphics(panel), figure(panel); return; end
     end
-    panel=uifigure('Name','WP Settings','Position',[200 200 530 310], ...
+    if ~isfield(app.Config.Scanning,'BlankBeamInLargeJumps')
+        app.Config.Scanning.BlankBeamInLargeJumps=false;
+    end
+    if ~isfield(app.Config.Scanning,'JumpThreshold_um')
+        app.Config.Scanning.JumpThreshold_um=5;
+    end
+    panel=uifigure('Name','WP Settings','Position',[200 200 560 395], ...
         'Resize','off');
     setappdata(app.UIFigure,'WPSettingsPanel',panel);
     listener=addlistener(app.UIFigure,'ObjectBeingDestroyed',@(~,~)closePanel(panel));
     setappdata(panel,'WPParentListener',listener);
     panel.DeleteFcn=@(~,~)delete(listener);
-    g=uigridlayout(panel,[4 2]);
-    g.ColumnWidth={170,'1x'}; g.RowHeight={90,45,45,45};
+    g=uigridlayout(panel,[6 2]);
+    g.ColumnWidth={190,'1x'}; g.RowHeight={90,45,45,45,35,35};
     uilabel(g,'Text','Objective');
     group=uibuttongroup(g,'BorderType','none');
     [~,profiles]=wpObjectiveProfile();
@@ -36,6 +42,14 @@ function wpOpenSettings(app)
     uilabel(g,'Text','Scanning: start Z stack');
     uidropdown(g,'Items',{'Deep','Superficial'}, ...
         'Value',app.Config.Scanning.StartZStack,'ValueChangedFcn',@zChanged);
+    uilabel(g,'Text','Blank beam in large jumps');
+    uicheckbox(g,'Text','Enabled','Tag','WPBlankBeamInLargeJumps', ...
+        'Value',app.Config.Scanning.BlankBeamInLargeJumps,'ValueChangedFcn',@blankingChanged);
+    uilabel(g,'Text','Jump threshold (µm)');
+    threshold=uieditfield(g,'numeric','Limits',[0 Inf], ...
+        'Value',app.Config.Scanning.JumpThreshold_um, ...
+        'Tag','WPJumpThresholdDistance','ValueChangedFcn',@thresholdChanged);
+    threshold.Tooltip='Connectors strictly longer than this distance in µm are large jumps.';
     function objectiveChanged(~,event)
         app.Config.ObjectiveId=event.NewValue.UserData;
         refreshObjectivePower(app);
@@ -48,6 +62,12 @@ function wpOpenSettings(app)
     end
     function zChanged(source,~)
         app.Config.Scanning.StartZStack=source.Value;
+    end
+    function blankingChanged(source,~)
+        app.Config.Scanning.BlankBeamInLargeJumps=source.Value;
+    end
+    function thresholdChanged(source,~)
+        app.Config.Scanning.JumpThreshold_um=source.Value;
     end
 end
 

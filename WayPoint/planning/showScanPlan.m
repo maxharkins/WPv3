@@ -1,7 +1,7 @@
 function fig = showScanPlan(plan, options)
 %SHOWSCANPLAN Preview sliceObject rasters and highlight long connectors.
 % showScanPlan(plan) uses each layer's PathInfo.JumpThreshold_um (by default
-% 10*HatchSpacing_um). JumpThreshold_um overrides it across all tiles/layers.
+% 5 µm). JumpThreshold_um overrides it across all tiles/layers.
 % Edit the threshold in the preview without rebuilding paths. Only rectangle
 % connectors strictly longer than the threshold are highlighted. Coordinates
 % are tile-local microns; laser state and planned paths are unchanged.
