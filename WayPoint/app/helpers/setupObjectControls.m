@@ -53,8 +53,8 @@ function setupObjectControls(hWP)
     menu = list.ContextMenu;
     list.ValueChangedFcn = @(~,~) selectFromList(hWP);
     if isempty(findall(menu,'Tag','WPTranslateObject'))
-        uimenu(menu,'Text','Move in XYZ…','Tag','WPTranslateObject', ...
-            'MenuSelectedFcn',@(~,~)translateSceneObject(hWP));
+        uimenu(menu,'Text','Set Z placement…','Tag','WPTranslateObject', ...
+            'MenuSelectedFcn',@(~,~)setSceneObjectZ(hWP));
     end
     if isempty(findall(menu, 'Tag', 'WPMoveObjectUp'))
         uimenu(menu, 'Text', 'Move Up', 'Tag', 'WPMoveObjectUp', ...

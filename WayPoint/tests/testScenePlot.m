@@ -18,6 +18,29 @@ function testScenePlot()
     xz=findall(app.ZViewAxes,'Tag','WPSceneObject');
     assert(isequal(xz.Vertices,mesh.Points(:,[1 3])+[20 -4]));
     assert(app.hScene.hObjects{1}.SlicesDirty && isempty(app.hScanPlan));
+    assert(isequal(sceneObjectZReferences(app.hScene.hObjects{1}),[1 6 11]));
+    setSceneObjectZ(app);
+    panel=findall(groot,'Type','figure','Name','Object Z placement');
+    field=findall(panel,'Tag','WPAbsoluteZ'); assert(field.Value==6);
+    group=findall(panel,'Type','uibuttongroup');
+    deep=findall(group,'Text','Deep'); group.SelectedObject=deep;
+    callback=group.SelectionChangedFcn; callback(group,[]); assert(field.Value==11);
+    field.Value=100;
+    button=findall(panel,'Text','Set Z'); callback=button.ButtonPushedFcn; callback(button,[]);
+    assert(isequal(sceneObjectZReferences(app.hScene.hObjects{1}),[90 95 100]));
+    % Exercise drag callbacks in data coordinates, including callback cleanup.
+    xy=findall(app.SceneAxes,'Tag','WPSceneObject');
+    oldMotion=app.UIFigure.WindowButtonMotionFcn;
+    oldUp=app.UIFigure.WindowButtonUpFcn;
+    app.UIFigure.SelectionType='normal';
+    pointer=[0 0];
+    beginSceneObjectDrag(app,xy,@readPointer);
+    pointer=[7 -3];
+    callback=app.UIFigure.WindowButtonMotionFcn; callback(app.UIFigure,[]);
+    callback=app.UIFigure.WindowButtonUpFcn; callback(app.UIFigure,[]);
+    assert(isequal(app.hScene.hObjects{1}.Points(:,1:2),mesh.Points(:,1:2)+[27 27]));
+    assert(isequal(app.UIFigure.WindowButtonMotionFcn,oldMotion));
+    assert(isequal(app.UIFigure.WindowButtonUpFcn,oldUp));
     controller=getappdata(app.UIFigure,'WPStageController');
     stage=VirtualStage(@(~)[],'StartTimer',false);
     stageCleanup=onCleanup(@()delete(stage));
@@ -40,4 +63,5 @@ function testScenePlot()
     delete(listener);
     fprintf('testScenePlot passed\n');
     function countChange(~,~), changed=changed+1; end
+    function p=readPointer(), p=pointer; end
 end

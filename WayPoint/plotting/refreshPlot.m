@@ -18,7 +18,8 @@ function refreshPlot(hWP)
         if isequal(i,selected), color = [0.9 0.4 0.1]; end
         for projection = 1:2
             ax = axesList(projection); dims = [1 projection+1];
-            args = {'Tag','WPSceneObject','ButtonDownFcn',@(~,~)selectObject(hWP,i)};
+            args = {'Tag','WPSceneObject','UserData',object.ID, ...
+                'ButtonDownFcn',@(source,~)interact(hWP,i,projection,source)};
             if strcmp(object.Kind,'mesh')
                 patch(ax,'Faces',object.Faces,'Vertices',object.Points(:,dims), ...
                     'FaceColor',color,'FaceAlpha',0.25,'EdgeColor','none',args{:});
@@ -56,7 +57,11 @@ function p = boxPoints(lo,hi)
     p = [lo; hi(1) lo(2); hi; lo(1) hi(2); lo];
 end
 
-function selectObject(app,index)
+function interact(app,index,projection,source)
     refreshObjectList(app,index);
-    refreshPlot(app);
+    if projection == 1
+        beginSceneObjectDrag(app,source);
+    else
+        setSceneObjectZ(app);
+    end
 end
