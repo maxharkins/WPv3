@@ -149,3 +149,29 @@ fragment with no lattice line receives one midpoint pass, flagged in
 `raster.MidpointFallback`. `RowCounts` and inclusive `VertexRanges` identify
 each rectangle's raster; `LaserOn` has one true entry per polyline segment.
 Only line endpoints are generated; along-line sampling belongs to playback.
+
+`ConnectorSegmentIndices` contains one segment index per transition between
+rectangles: segment `i` joins `pathXY(i,:)` to `pathXY(i+1,:)`.
+`ConnectorLengths_um` contains the corresponding actual endpoint distances,
+excluding internal raster turns and any approach from `startXY`. Both are empty
+column vectors for zero or one rectangle. `JumpThreshold_um` defaults to
+`10*hatchSpacing`; pass an explicit nonnegative distance to override it.
+
+`sliceObject` retains this metadata in `plan.Tiles(t).PathInfo{k}`, aligned with
+`PathsXY_um{k}` and the ordered rectangles. Preview the resulting plan with:
+
+```matlab
+plan = sliceObject(object, cfg); % threshold = 10*object.ScanSettings.scan_hatch_spacing_um
+showScanPlan(plan);
+% Optional threshold in microns, saved with each layer:
+plan = sliceObject(object, cfg, JumpThreshold_um=25);
+% Or override only the preview:
+showScanPlan(plan, JumpThreshold_um=15);
+```
+
+The preview selects tiles/layers and marks connectors strictly longer than the
+threshold with dashed orange lines and length labels. Its threshold field updates
+the overlay without rebuilding paths; **Use plan threshold** restores the saved
+per-layer value. Highlighting does not change paths or laser state. This preview
+consumes the refactored plan directly; legacy `showScanMapping` still consumes
+`Stacks.ScanPaths` and does not use this metadata.

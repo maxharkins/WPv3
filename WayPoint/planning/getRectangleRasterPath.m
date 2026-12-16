@@ -9,12 +9,19 @@ function [pathXY, info] = getRectangleRasterPath(rectangles, hatchSpacing, start
 % of the first hatch line. Hatch lines share origin + (k+1/2)*hatchSpacing.
 % Supply HatchOriginY in this coordinate frame to align all FOVs to one grid.
 % A rectangle containing no grid line gets one midpoint line, never dropped.
+% info.ConnectorSegmentIndices indexes segments pathXY(i,:) -> pathXY(i+1,:).
+% ConnectorLengths_um measures only transitions between consecutive rectangles.
+% JumpThreshold_um defaults to 10*hatchSpacing; it affects preview highlighting.
     arguments
         rectangles {mustBeNumeric,mustBeReal}
         hatchSpacing (1,1) double {mustBeFinite,mustBePositive}
         startXY = []
         options.HatchOriginY (1,1) double {mustBeFinite} = 0
+        options.JumpThreshold_um = []
     end
+    threshold=options.JumpThreshold_um;
+    if isempty(threshold),threshold=10*hatchSpacing;end
+    validateattributes(threshold,{'numeric'},{'scalar','real','finite','nonnegative'});
     validateattributes(rectangles,{'single','double'},{'2d','ncols',4,'finite','nonsparse'});
     rectangles=double(rectangles);
     if any(rectangles(:,3:4)<=0,'all')
@@ -29,9 +36,14 @@ function [pathXY, info] = getRectangleRasterPath(rectangles, hatchSpacing, start
     end
     [pathXY,counts,ranges,fallback]=wpRectangleRasterNative(rectangles,hatchSpacing,startXY,options.HatchOriginY);
     if nargout>=2
+        connectors=ranges(1:end-1,2);
+        delta=pathXY(connectors+1,:)-pathXY(connectors,:);
         info=struct('RowCounts',counts,'VertexRanges',ranges, ...
             'MidpointFallback',fallback,'HatchSpacing_um',hatchSpacing, ...
             'HatchOriginY_um',options.HatchOriginY, ...
+            'ConnectorSegmentIndices',connectors, ...
+            'ConnectorLengths_um',hypot(delta(:,1),delta(:,2)), ...
+            'JumpThreshold_um',threshold, ...
             'LaserOn',true(max(0,size(pathXY,1)-1),1));
     end
 end

@@ -4,10 +4,13 @@ function [plan, stagePath] = sliceObject(object, cfg, options)
 % produce one template at Z=0; extrusion/Z placement is a separate operation.
 % Tiles(t).PathsXY_um{k} is relative to Tiles(t).XY at Tiles(t).Z(k).
 % Connections remain laser on. This function performs no hardware execution.
+% Tiles(t).PathInfo{k} retains raster/connector metadata for PathsXY_um{k}.
+% JumpThreshold_um defaults to 10 times this object's hatch spacing.
     arguments
         object (1,1) struct
         cfg (1,1) struct
         options.FieldSize_um = []
+        options.JumpThreshold_um = []
     end
     kind=validatestring(object.Kind,{'mesh','polygon','image','circle','channel','rectangle'});
     if ismember(kind,{'circle','channel','rectangle'})
@@ -42,16 +45,18 @@ function [plan, stagePath] = sliceObject(object, cfg, options)
     % origin keeps row phase consistent when geometry crosses FOV boundaries.
     for t=1:numel(plan.Tiles)
         tile=plan.Tiles(t);
-        paths=cell(size(tile.Z));orders=paths;
+        paths=cell(size(tile.Z));orders=paths;pathInfo=paths;
         for k=1:numel(tile.Z)
             rects=tile.RectanglesCenterWH_um{k};
             [~,order]=get2DHamiltonianPath(rects(:,1:2));
-            paths{k}=getRectangleRasterPath(rects(order,:),pitch,[], ...
-                HatchOriginY=originY-tile.XY(2));
+            [paths{k},pathInfo{k}]=getRectangleRasterPath(rects(order,:),pitch,[], ...
+                HatchOriginY=originY-tile.XY(2), ...
+                JumpThreshold_um=options.JumpThreshold_um);
             orders{k}=order;
         end
         plan.Tiles(t).PathsXY_um=paths;
         plan.Tiles(t).RectangleOrders=orders;
+        plan.Tiles(t).PathInfo=pathInfo;
     end
     stagePath=zeros(0,2);
     if ~isempty(plan.Tiles),stagePath=vertcat(plan.Tiles.XY);end
