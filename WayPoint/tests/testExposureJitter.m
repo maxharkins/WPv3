@@ -18,6 +18,9 @@ function testExposureJitter()
     mustFail(@()wpCheckExposureFaults(app,z,request,1),'WPZ:Fault');
     motor.Fault=''; motor.PendingID=5; motor.Moving=true;
     mustFail(@()wpCheckExposureFaults(app,z,request,1),'WPZ:Moving');
+    wpCheckExposureFaults(app,z,request,1,true); % motion is permitted in open loop
+    motor.SessionID='changed';
+    mustFail(@()wpCheckExposureFaults(app,z,request,1,true),'WPZ:Token');
     disp('Exposure jitter regression passed.');
 end
 function mustFail(f,id)

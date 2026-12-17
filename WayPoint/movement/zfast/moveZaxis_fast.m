@@ -20,6 +20,7 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     addParameter(p, 'QueryAfter', false, @isBoolLike);
     addParameter(p, 'Blocking', true, @isBoolLike);
     addParameter(p, 'PollInterval', 0.005, @(x) isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0);
+    addParameter(p, 'AssumePosition', false, @isBoolLike);
     addParameter(p, 'Controller', [], @(x) isempty(x) || isa(x,'WPZController'));
     addParameter(p, 'ServiceFcn', @()[], @(x) isa(x,'function_handle'));
     addParameter(p, 'Timeout', 5, @(x) isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0);
@@ -33,7 +34,7 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     pollInterval = double(p.Results.PollInterval);
     timeout = double(p.Results.Timeout);
 
-    [~, hMotors, hZMotor] = zaxis_fast_resolve(hSI_or_hSICtl);
+    [~, hMotors, hZMotor, zAxis] = zaxis_fast_resolve(hSI_or_hSICtl);
 
     service=p.Results.ServiceFcn;
     coordinator=p.Results.Controller;
@@ -43,14 +44,14 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
         assert(isequal(coordinator.Motors,hMotors) && isequal(coordinator.Motor,hZMotor), ...
             'WPZ:Mapping','moveZaxis_fast controller does not match the ScanImage Z motor.');
     end
-    if zaxis_fast_queryMoving(hZMotor)
+    assumed=logical(p.Results.AssumePosition);
+    if ~assumed && zaxis_fast_queryMoving(hZMotor)
         error('moveZaxis_fast:MoveInProgress', ...
             'Z move already in progress. Wait for completion before issuing a new move.');
     end
 
-    zBefore = coordinator.read(service);
-    assert(strcmp(frame,'sample'),'WPZ:Frame', ...
-        'WayPoint Z moves use the ScanImage sample frame. Use ScanImage directly for raw-axis moves.');
+    service();
+    zBefore = zaxis_fast_readPosition(hMotors,frame,queryBefore);
     if strcmp(type, 'relative')
         zTarget = zBefore + double(zValue);
     else
@@ -58,11 +59,27 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     end
 
     tMoveStart = tic;
-    token=coordinator.begin(zTarget,service);
+    skipped=~assumed && ~queryBefore && ~queryAfter && abs(zTarget-zBefore)<=1e-9;
+    token=[];
+    if strcmp(frame,'sample')
+        if skipped, token=coordinator.stationaryToken(zTarget);
+        else, token=coordinator.begin(zTarget,service,queryBefore,assumed); end
+    elseif ~skipped
+        count=double(hZMotor.numAxes);
+        assert(zAxis<=count,'moveZaxis_fast:InvalidZAxisMapping','Mapped Z axis exceeds motor axis count.');
+        target=nan(1,count); target(zAxis)=zTarget;
+        hZMotor.moveAsync(target);
+    end
 
     coordinator.Timeout_s=timeout;
-    if blocking || queryAfter
-        zAfter = coordinator.await(token,service);
+    if blocking && ~skipped
+        hZMotor.moveWaitForFinish(timeout,service);
+    end
+    if skipped
+        zAfter=zBefore;
+        deltaActual=0;
+    elseif blocking || queryAfter
+        zAfter = zaxis_fast_readPosition(hMotors,frame,queryAfter);
         deltaActual = zAfter - zBefore;
     else
         zAfter = NaN;

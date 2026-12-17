@@ -60,6 +60,35 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.command(reused)
 
+    def test_acquisition_moves_queue_and_deduplicate(self):
+        first = self.send('moveTo', {'Position': [1, 0]})
+        queued = self.send('moveTo', {'Position': [2, 0], 'QueueDuringAcquisition': True})
+        self.engine.command(queued)
+        self.assertEqual(len(self.engine.deferred_moves), 1)
+        self.settle()
+        self.settle()
+        self.assertEqual(self.result(first)['Status'], 'Succeeded')
+        self.assertEqual(self.result(queued)['Status'], 'Succeeded')
+        self.assertEqual(self.backend.target, [2, 0])
+
+    def test_stop_discards_acquisition_queue(self):
+        self.send('moveTo', {'Position': [500, 0]})
+        queued = self.send('moveTo', {'Position': [2, 0], 'QueueDuringAcquisition': True})
+        self.send('stop')
+        self.settle()
+        self.assertEqual(self.engine.deferred_moves, [])
+        self.assertEqual(self.result(queued)['Code'], 'AcquisitionQueueCancelled')
+        self.assertNotEqual(self.backend.target, [2, 0])
+
+    def test_nonowner_cannot_discard_acquisition_queue(self):
+        self.send('moveTo', {'Position': [500, 0]})
+        self.send('moveTo', {'Position': [2, 0], 'QueueDuringAcquisition': True})
+        stop = self.envelope('stop')
+        stop['ClientID'] = 'intruder'
+        self.engine.command(stop)
+        self.assertEqual(self.result(stop)['Code'], 'NotOwner')
+        self.assertEqual(len(self.engine.deferred_moves), 1)
+
     def test_limits_and_busy(self):
         e = self.send('moveTo', {'Position': [1001, 0]})
         self.assertEqual(self.result(e)['Code'], 'SoftLimit')

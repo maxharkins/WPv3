@@ -1,5 +1,10 @@
 classdef Scientifica < dabs.resources.devices.MotorController
     % ScanImage 2023 device adapter for the session-owned WayPoint Z worker.
+    properties
+        AcquisitionOpenLoop = false
+        SupersededAcquisitionIDs = []
+        PendingMoveResponseTimeout_s = 11
+    end
     properties (SetObservable, SetAccess=protected, AbortSet)
         lastKnownPosition = [NaN NaN NaN]
         isMoving = false
@@ -144,6 +149,8 @@ classdef Scientifica < dabs.resources.devices.MotorController
             obj.Reader = [];
             obj.Stderr = [];
             obj.PendingId = 0;
+            obj.SupersededAcquisitionIDs=[];
+            obj.AcquisitionOpenLoop=false;
             obj.Callback = [];
             obj.SampleRequest = [];
             obj.StopRequest = [];
@@ -193,20 +200,24 @@ classdef Scientifica < dabs.resources.devices.MotorController
 
         function moveAsync(obj,position,callback)
             if nargin<3, callback = []; end
-            obj.requirePosition();
+            if ~obj.AcquisitionOpenLoop, obj.requirePosition(); end
             assert(numel(position)==3 && isreal(position) && all(isnan(position(1:2))) && isfinite(position(3)), ...
                 'WayPointZ:InvalidTarget','WayPoint Z accepts only controller axis 3 targets.');
             steps = round(position(3)*100);
             validateattributes(steps,{'numeric'},{'>=',double(intmin('int32')),'<=',double(intmax('int32'))});
+            if obj.AcquisitionOpenLoop && obj.PendingId~=0
+                obj.SupersededAcquisitionIDs(end+1)=obj.PendingId;
+            end
             obj.NextId = obj.NextId+1;
             obj.PendingId = obj.NextId;
             obj.LastSubmittedMoveID = obj.PendingId;
             obj.LastResult = '';
             obj.Callback = callback;
             obj.MoveRequest = tic;
+            obj.PendingMoveResponseTimeout_s=11*(1+numel(obj.SupersededAcquisitionIDs));
             obj.isMoving = true;
             obj.StopConfirmed = false;
-            obj.send(struct('op','move','id',obj.PendingId,'z',steps));
+            obj.send(struct('op','move','id',obj.PendingId,'z',steps,'queue',obj.AcquisitionOpenLoop));
         end
 
         function moveWaitForFinish(obj,timeout,service)
@@ -311,10 +322,10 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 if ~isempty(obj.errorMsg), return; end % terminal faults are not pending timeouts
                 ages = [obj.requestAge(obj.SampleRequest), obj.requestAge(obj.StopRequest), ...
                     obj.requestAge(obj.MoveRequest)];
-                expired = ages > [1 1.5 11];
+                limits=[1 1.5 obj.PendingMoveResponseTimeout_s];
+                expired = ages > limits;
                 if any(expired)
                     requests = {'sample','stop','move'};
-                    limits=[1 1.5 11];
                     failures=arrayfun(@(i)sprintf('%s elapsed %.3f s > timeout %.3f s',requests{i},ages(i),limits(i)),find(expired),'UniformOutput',false);
                     detail = sprintf(['Z response check failed at Scientifica.tick: %s. Pending ages in seconds ' ...
                         '[sample, stop, move]: [%.3f, %.3f, %.3f]. Pending move ID: %d. ' ...
@@ -383,10 +394,20 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 if ~isfield(message,'sampleId') || message.sampleId~=obj.StopId, return; end
                 obj.StopRequest=[]; obj.StopConfirmed=true; obj.isMoving=false;
                 obj.PendingId=0; obj.MoveRequest=[]; obj.Callback=[]; obj.LastResult='stopped';
+                obj.SupersededAcquisitionIDs=[];
                 return;
             end
             if ~isempty(obj.errorMsg), return; end
             sampledAt = [];
+            if isfield(message,'id') && ismember(message.id,obj.SupersededAcquisitionIDs)
+                if strcmp(message.state,'rejected')
+                    obj.fault(['Queued Z acquisition command rejected: ' message.detail]);
+                end
+                if any(strcmp(message.state,{'complete','stopped','rejected'}))
+                    obj.SupersededAcquisitionIDs(obj.SupersededAcquisitionIDs==message.id)=[];
+                end
+                if any(strcmp(message.state,{'dispatched','complete','stopped','rejected'})), return; end
+            end
             if any(strcmp(message.state,{'ready','busy','sampleSkipped'}))
                 if ~isfield(message,'sampleId') || message.sampleId~=obj.SampleId
                     % Only the unsolicited startup ready can lack a request.

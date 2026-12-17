@@ -113,5 +113,33 @@ WayPoint scan-layer moves and manual Z jogs use `moveZaxis_fast` as their public
 motion entry point with `Blocking=false`. Its optional `Controller` argument
 reuses the window's coordinator so returned tokens, arrival checks and stops
 refer to the same command. `ServiceFcn` keeps cancellation and XY servicing
-active during prerequisite reads and optional blocking waits. Scan arrival gates
-remain in place until the separate acquisition-mode setting is implemented.
+active during prerequisite reads and optional blocking waits. The acquisition setting below controls scan arrival gates.
+
+### Acquisition open loop
+
+Settings → Scan/mosaic XY and Z → Open loop defaults off. With it enabled,
+`moveZaxis_fast` dispatches absolute targets with `Blocking=false`,
+`QueryBefore=false`, `QueryAfter=false` and `AssumePosition=true`. The scan reads
+Z once at startup for the travel guard, then uses commanded layer Z for that
+guard. It does not await arrival, require fresh feedback, or reject reported
+motion during exposure. The adapter temporarily enables query-free dispatch;
+normal/manual calls never inherit this mode. Worker queries, limits, settling
+and motion deadlines remain active independently of the UI.
+
+The fast helper again honors optional queries, uses cached positions when queries
+are disabled, suppresses unchanged idle targets, and supports raw axes-frame
+moves. Blocking mode waits for completion; nonblocking mode returns a token
+without an arrival wait. Explicit worker faults still stop acquisition.
+
+Acquisition requests use a FIFO of at most 128 pending moves in each worker.
+Stop, cancellation, disconnect, worker failure or lease expiry discards queued
+XY moves; Z stop flushes queued moves. The adapter tracks superseded acquisition
+IDs so earlier queued completions cannot complete a later command. The MATLAB Z
+response watchdog allows the bounded queue's cumulative motion budget; each
+worker move still has its own 10-second deadline. Exposure can precede motion
+completion and recorded target coordinates are commanded, not verified positions.
+
+Pause is honored at the existing playback boundary. Before manual control in
+open-loop mode, outstanding motion is stopped and queued moves are cleared.
+Resume reads Z once for the travel guard and reissues the interrupted XY/Z
+absolute targets. Acquisition cleanup stops remaining acquisition motion.

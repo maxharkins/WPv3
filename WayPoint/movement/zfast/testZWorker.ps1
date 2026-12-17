@@ -53,6 +53,20 @@ try {
     Send @{op='move';id=2;z=100}
     $null = Expect 'dispatched' 2
     $null = Expect 'complete' 2
+    Send @{op='move';id=10;z=150;queue=$true}
+    $null = Expect 'dispatched' 10
+    Send @{op='move';id=11;z=200;queue=$true}
+    $null = Expect 'complete' 10
+    $null = Expect 'dispatched' 11
+    $queuedComplete = Expect 'complete' 11
+    if ($queuedComplete.position[2] -ne 200) { throw 'Queued Z moves did not preserve target order' }
+    Send @{op='move';id=12;z=150;queue=$true}
+    $null = Expect 'dispatched' 12
+    Send @{op='move';id=13;z=100;queue=$true}
+    Send @{op='stop'}
+    $null = Expect 'stopped' 13
+    $null = Expect 'stopped' 12
+    $null = Expect 'stopAck' 0
     Send @{op='move';id=3;z=601}
     $null = Expect 'rejected' 3
     Send @{op='move';id=4;z=0}

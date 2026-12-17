@@ -23,13 +23,21 @@ classdef WPZController < handle
             obj.Motor.requirePosition(obj.MaxAge_s,service);
             obj.healthy(); z=obj.sampleZ();
         end
-        function token=begin(obj,target,service)
+        function token=begin(obj,target,service,queryBefore,assumed)
             if nargin<3, service=@()[]; end
+            if nargin<4, queryBefore=true; end
+            if nargin<5, assumed=false; end
             validateattributes(target,{'numeric'},{'scalar','real','finite'});
             service(); state=obj.healthy();
-            assert(~state.Moving && state.PendingID==0,'WPZ:Moving','Z idle check failed at WPZController.begin: moving=%d, pending ID=%d; required moving=0 and pending ID=0 (state check, no timeout).',state.Moving,state.PendingID);
+            assert(assumed || (~state.Moving && state.PendingID==0),'WPZ:Moving','Z idle check failed at WPZController.begin: moving=%d, pending ID=%d; required moving=0 and pending ID=0 (state check, no timeout).',state.Moving,state.PendingID);
             % A cached transform is usable only after the adapter validates age.
-            obj.read(service); frame=obj.frame();
+            if queryBefore, obj.read(service); end
+            frame=obj.frame();
+            if isprop(obj.Motor,'AcquisitionOpenLoop')
+                previous=obj.Motor.AcquisitionOpenLoop;
+                obj.Motor.AcquisitionOpenLoop=assumed || ~queryBefore;
+                resetMode=onCleanup(@()restoreMode(obj.Motor,previous)); %#ok<NASGU>
+            end
             try
                 if ismethod(obj.Motors,'moveSampleNoQuery')
                     obj.Motors.moveSampleNoQuery([NaN NaN target],true);
@@ -46,11 +54,20 @@ classdef WPZController < handle
                 obj.stopAfterError(); rethrow(err);
             end
         end
+        function token=stationaryToken(obj,target)
+            state=obj.healthy();
+            assert(~state.Moving && state.PendingID==0,'WPZ:Moving','Cannot skip a Z move while another command is pending.');
+            token=struct('SessionID',state.SessionID,'MoveID',state.SubmittedID, ...
+                'Target_um',double(target),'Frame',obj.frame(),'NoMove',true);
+            obj.ActiveToken=token;
+        end
         function z=await(obj,token,service)
             if nargin<3, service=@()[]; end
             try
                 obj.validateToken(token);
-                obj.Motor.moveWaitForFinish(obj.Timeout_s,@checkedService);
+                if ~isfield(token,'NoMove') || ~token.NoMove
+                    obj.Motor.moveWaitForFinish(obj.Timeout_s,@checkedService);
+                end
                 state=obj.validateToken(token);
                 assert(state.CompletedID==token.MoveID && state.PendingID==0 && ~state.Moving, ...
                     'WPZ:Completion','Z completion check failed at WPZController.await: completed ID=%d, required ID=%d; pending ID=%d (required 0), moving=%d (required 0). State check, no timeout.',state.CompletedID,token.MoveID,state.PendingID,state.Moving);
@@ -144,4 +161,8 @@ end
 function value=diagnostic(state,name)
     value=NaN;
     if isfield(state,name), value=state.(name); end
+end
+
+function restoreMode(motor,previous)
+    if isvalid(motor), motor.AcquisitionOpenLoop=previous; end
 end

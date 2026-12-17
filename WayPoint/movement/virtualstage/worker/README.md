@@ -145,7 +145,8 @@ sample age expires independently of server heartbeat. Configure the worker's
 heartbeat interval/timeout and lease in seconds; MATLAB's default service timer
 is 100 ms and sync is requested at most every 50 ms.
 
-Hardware commands are serialized, with no motion queue. The worker resolves
+Hardware commands are serialized. Ordinary moves reject busy hardware; opt-in
+acquisition moves may use the bounded queue described below. The worker resolves
 relative moves from fresh hardware readback, validates current and target
 positions, captures settings revision and publishes acceptance before commanding
 motion. Verified completion requires not busy and fresh samples inside tolerance
@@ -212,3 +213,20 @@ elapsed time and the applied timeout; readiness errors list each failing gate.
 Position and state checks explicitly have no timeout. Worker-side move/lease
 expiry evidence is retained at the triggering sample, before stop verification.
 Restart both WayPoint and the XY worker for these messages.
+
+## Open-loop acquisition dispatch
+
+The MATLAB setting `Scanning.OpenLoopMotion` bypasses UI position-age and arrival
+gates only within scans/mosaics. `moveToAssumed` submits absolute XY targets with
+`QueueDuringAcquisition=true`. The worker still validates ownership, reference,
+limits and physical completion. Up to 128 busy acquisition moves may wait in a
+FIFO; duplicate IDs do not enqueue twice. A queued command is accepted when it
+starts, and is not replayed on reconnect. Stops, lease loss, connection loss and
+hardware faults discard pending acquisition moves. Manual moves retain the
+original readiness checks and reject busy hardware.
+
+`wpExecuteMosaicPlan(app,plan)` uses ScanImage grabs at each tile/Z target and the
+same acquisition motion policy. An optional capture IO can be supplied for tests
+or a custom acquisition coordinator. This branch has no mosaic designer/start
+button; the execution entry point is callable from MATLAB. Settings changes to
+OpenLoopMotion are applied at scan start without re-slicing prepared waveforms.

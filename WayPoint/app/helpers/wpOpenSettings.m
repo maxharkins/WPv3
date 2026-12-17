@@ -10,14 +10,15 @@ function wpOpenSettings(app)
     if ~isfield(app.Config.Scanning,'JumpThreshold_um')
         app.Config.Scanning.JumpThreshold_um=5;
     end
-    panel=uifigure('Name','WP Settings','Position',[200 200 560 395], ...
+    if ~isfield(app.Config.Scanning,'OpenLoopMotion'), app.Config.Scanning.OpenLoopMotion=false; end
+    panel=uifigure('Name','WP Settings','Position',[200 200 560 440], ...
         'Resize','off');
     setappdata(app.UIFigure,'WPSettingsPanel',panel);
     listener=addlistener(app.UIFigure,'ObjectBeingDestroyed',@(~,~)closePanel(panel));
     setappdata(panel,'WPParentListener',listener);
     panel.DeleteFcn=@(~,~)delete(listener);
-    g=uigridlayout(panel,[6 2]);
-    g.ColumnWidth={190,'1x'}; g.RowHeight={90,45,45,45,35,35};
+    g=uigridlayout(panel,[7 2]);
+    g.ColumnWidth={190,'1x'}; g.RowHeight={90,45,45,45,35,35,40};
     uilabel(g,'Text','Objective');
     group=uibuttongroup(g,'BorderType','none');
     [~,profiles]=wpObjectiveProfile();
@@ -50,6 +51,14 @@ function wpOpenSettings(app)
         'Value',app.Config.Scanning.JumpThreshold_um, ...
         'Tag','WPJumpThresholdDistance','ValueChangedFcn',@thresholdChanged);
     threshold.Tooltip='Connectors strictly longer than this distance in µm are large jumps.';
+    uilabel(g,'Text','Scan/mosaic XY and Z');
+    mode=uicheckbox(g,'Text','Open loop (do not wait for arrival)', ...
+        'Tag','WPOpenLoopMotion','Value',app.Config.Scanning.OpenLoopMotion, ...
+        'ValueChangedFcn',@motionChanged);
+    mode.Tooltip='During acquisition, trust commanded XY/Z targets without UI arrival/freshness checks. Exposure may begin during motion. Manual operation stays closed loop.';
+    function motionChanged(source,~)
+        app.Config.Scanning.OpenLoopMotion=source.Value;
+    end
     function objectiveChanged(~,event)
         app.Config.ObjectiveId=event.NewValue.UserData;
         refreshObjectivePower(app);

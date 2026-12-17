@@ -7,9 +7,17 @@ function testAsyncZController()
     move=moveZaxis_fast(struct('hMotors',motor),4,'Type','absolute', ...
         'Blocking',false,'Controller',z);
     assert(motor.Moving && isequal(move.Controller,z));
+    assert(isempty(motor.QueryMasks),'Fast nonblocking dispatch must not query position.');
     assert(isequal(move.Token,z.ActiveToken) && isnan(move.zAfter));
     motor.complete();
     assert(z.await(move.Token)==4);
+    before=motor.SubmittedID; queries=size(motor.QueryMasks,1);
+    idle=moveZaxis_fast(struct('hMotors',motor),4,'Type','absolute', ...
+        'Blocking',false,'Controller',z);
+    assert(motor.SubmittedID==before && idle.tMove_s>=0 && idle.zAfter==4);
+    assert(size(motor.QueryMasks,1)==queries);
+    assert(z.await(idle.Token)==4);
+
 
     token=z.begin(5);
     assert(motor.Moving && token.MoveID==motor.SubmittedID);

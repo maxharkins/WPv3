@@ -11,9 +11,14 @@ function run=startScanMapping(app,io)
     index=app.hScene.objectIndex(source.ID);
     if isempty(index) || ~isequaln(app.hScene.hObjects{index},source) || ...
             ~strcmp(app.Config.ObjectiveId,plan.Execution.ObjectiveId) || ...
-            ~isequaln(app.Config.Scanning,plan.Execution.Scanning)
+            ~isequaln(planningSettings(app.Config.Scanning),planningSettings(plan.Execution.Scanning))
         error('WPScan:StalePlan','The object or scanning settings changed. Slice again before scanning.');
     end
+    plan.Execution.Scanning.OpenLoopMotion=isfield(app.Config.Scanning,'OpenLoopMotion') && app.Config.Scanning.OpenLoopMotion;
     if nargin<2, run=wpExecuteScanPlan(app,plan);
     else, run=wpExecuteScanPlan(app,plan,io); end
+end
+
+function value=planningSettings(value)
+    if isfield(value,'OpenLoopMotion'), value=rmfield(value,'OpenLoopMotion'); end
 end

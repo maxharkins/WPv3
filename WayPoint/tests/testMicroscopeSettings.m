@@ -22,6 +22,10 @@ function testMicroscopeSettings()
     dropdown=findall(panel,'Type','uidropdown');dropdown.Value='Superficial';
     dropdown.ValueChangedFcn(dropdown,[]);
     assert(strcmp(app.Config.Scanning.StartZStack,'Superficial'));
+    motion=findall(panel,'Tag','WPOpenLoopMotion');
+    assert(~motion.Value);
+    motion.Value=true; motion.ValueChangedFcn(motion,[]);
+    assert(app.Config.Scanning.OpenLoopMotion);
     blank=findall(panel,'Tag','WPBlankBeamInLargeJumps');
     threshold=findall(panel,'Tag','WPJumpThresholdDistance');
     assert(~blank.Value && threshold.Value==5);

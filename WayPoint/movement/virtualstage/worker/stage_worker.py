@@ -228,6 +228,8 @@ class Engine:
         self.lease = -math.inf
         self.ledger = {}
         self.active = None
+        self.deferred_moves = []
+        self.dispatching_deferred = False
         self.stop_requests = []
         self.stop_reason = None
         self.stop_detail = ""
@@ -297,8 +299,10 @@ class Engine:
         self.ledger[e["CommandID"]]["accepted"] = response
         self.emit(response)
 
-    def command(self, e):
+    def command(self, e, _dequeued=False):
         command = e.get("CommandType")
+        if command in {"stop", "disconnect", "shutdown", "clientGone"} and e.get("ClientID") == self.owner and (command == "clientGone" or e.get("SessionID") == self.session):
+            self.cancel_deferred("AcquisitionQueueCancelled")
         if command == "clientGone":
             if e.get("ClientID") == self.owner:
                 if self.active or self.state["MotionState"] not in {"Idle", "Unknown"}:
@@ -322,18 +326,19 @@ class Engine:
             raise ValueError("Invalid command envelope")
         fingerprint = json.dumps({k: v for k, v in e.items() if k != "_ReceivedAt"}, sort_keys=True, allow_nan=False)
         entry = self.ledger.get(e["CommandID"])
-        if entry:
+        if entry and not _dequeued:
             if entry["fingerprint"] != fingerprint:
                 raise ValueError("CommandID reused with different payload")
             for field in ("handshake", "accepted", "result"):
                 if entry.get(field):
                     self.emit(copy.deepcopy(entry[field]))
             return
-        if len(self.ledger) >= 10000:
+        if not _dequeued and len(self.ledger) >= 10000:
             raise ValueError("Session command ledger full; reconnect with a fresh worker session")
-        self.ledger[e["CommandID"]] = dict(envelope=e, fingerprint=fingerprint, start=self.clock())
+        if not _dequeued:
+            self.ledger[e["CommandID"]] = dict(envelope=e, fingerprint=fingerprint, start=self.clock())
         queued_age = self.clock() - e.get("_ReceivedAt", self.clock())
-        if queued_age > self.settings["ClientLeaseTimeout_s"]:
+        if not _dequeued and queued_age > self.settings["ClientLeaseTimeout_s"]:
             self.reject(e, "ClientLeaseExpired", f"XY queued command lease check failed at Engine.command: elapsed {queued_age:.3f} s > timeout {self.settings['ClientLeaseTimeout_s']:.3f} s")
             return
         if command == "connect":
@@ -372,8 +377,15 @@ class Engine:
         if e["ClientID"] != self.owner:
             self.reject(e, "NotOwner")
             return
-        self.lease = e.get("_ReceivedAt", self.clock())
+        if not _dequeued:
+            self.lease = e.get("_ReceivedAt", self.clock())
         if command in MOVES:
+            if (self.active or self.state["MotionState"] != "Idle") and e.get("Payload", {}).get("QueueDuringAcquisition"):
+                if len(self.deferred_moves)>=128:
+                    self.reject(e,"AcquisitionQueueFull")
+                else:
+                    self.deferred_moves.append(e)
+                return
             if self.active or self.state["MotionState"] != "Idle":
                 self.reject(e, "Busy")
                 return
@@ -438,9 +450,15 @@ class Engine:
         limits = self.settings["SoftLimits_um"]
         return limits is not None and all(lo <= p <= hi for p, (lo, hi) in zip(position, limits))
 
+    def cancel_deferred(self, reason):
+        queued, self.deferred_moves = self.deferred_moves, []
+        for request in queued:
+            self.reject(request, reason, "Queued XY acquisition move discarded; no motion replay")
+
     def begin_stop(self, reason, detail=""):
         if self.state["MotionState"] == "Stopping":
             return
+        self.cancel_deferred("AcquisitionQueueCancelled")
         self.stop_reason = reason
         self.stop_detail = detail
         self.stop_deadline = self.clock() + self.settings["StopTimeout_s"]
@@ -453,6 +471,7 @@ class Engine:
             self.fail("StopUnsupported", "Cannot stop active hardware")
 
     def fail(self, code, message):
+        self.cancel_deferred(code)
         self.state.update(ConnectionState="Reconnecting", MotionState="Unknown", MotionSource="Unknown",
                           PositionValid=False, Settled=False, LastError=dict(Code=code, Message=message),
                           ActiveFaults=[dict(Code=code, Message=message)], ActiveMoveID="")
@@ -518,6 +537,12 @@ class Engine:
             self.fail("StopTimedOut", f"XY stop verification check failed at Engine.poll: elapsed {self.clock()-self.stop_deadline+self.settings['StopTimeout_s']:.3f} s >= timeout {self.settings['StopTimeout_s']:.3f} s. Original trigger: {self.stop_reason}. {self.stop_detail}")
         self.previous, self.previous_time = pos[:], now
         self.publish()
+        if not self.active and self.state["MotionState"] == "Idle" and self.deferred_moves and not self.dispatching_deferred:
+            self.dispatching_deferred=True
+            try:
+                self.command(self.deferred_moves.pop(0), _dequeued=True)
+            finally:
+                self.dispatching_deferred=False
 
 
 def hardware_process(config, incoming, outgoing):

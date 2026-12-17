@@ -120,6 +120,18 @@ classdef VirtualStage < handle
             end
             id = obj.submit('moveTo',struct('Position',xy));
         end
+        function id = moveToAssumed(obj,xy,expectedGeneration)
+            xy=VirtualStage.xy(xy); obj.service();
+            if obj.ControlGeneration~=expectedGeneration
+                error('WPStage:OwnershipChanged','XY control changed before asynchronous acquisition move.');
+            end
+            if ~strcmp(obj.ConnectionState,'Ready') || ~isempty(obj.ActiveFaults) || ...
+                    ~obj.Cache.SettingsValid || obj.DisconnectPending || ...
+                    ~strcmp(obj.OriginReference,obj.CoordinateReferenceID)
+                obj.assertReady();
+            end
+            id=obj.submit('moveTo',struct('Position',xy,'QueueDuringAcquisition',true));
+        end
         function id = moveBy(obj,delta)
             delta = VirtualStage.xy(delta); obj.service(); obj.assertReady();
             id = obj.submit('moveBy',struct('Delta',delta));

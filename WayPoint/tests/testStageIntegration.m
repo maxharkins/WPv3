@@ -20,7 +20,7 @@ function testStageIntegration()
     assert(isempty(motor.ZCommands));
     moveButtonPressed(app,'up',3);
     assert(isequal(motor.ZCommands,-3) && isequal(stage.Position,[11 22]));
-    assert(all(motor.QueryMasks(:,1:2)==0,'all'));
+    assert(isempty(motor.QueryMasks) || all(motor.QueryMasks(:,1:2)==0,'all'));
     p=wpReadStagePosition(app); assert(isequal(p,[1 2 -3]));
     % A legacy stage-path third column must not issue an implicit Z command.
     before=numel(motor.ZCommands); goToStagePath(app,[2 3 999],1);
@@ -40,6 +40,21 @@ function testStageIntegration()
     generation=stage.ControlGeneration;
     run=wpExecuteScanPlan(app,plan,io);
     assert(strcmp(run.Status,'completed') && stage.ControlGeneration==generation);
+    playMode='normal';
+    % Open-loop acquisition ignores arrival/readback and polls no layer Z.
+    openPlan=plan; openPlan.Execution.Scanning.OpenLoopMotion=true;
+    wrongZ=true; playMode='displace'; order={};
+    run=wpExecuteScanPlan(app,openPlan,io);
+    assert(strcmp(run.Status,'completed') && run.OpenLoopMotion);
+    assert(sum(strcmp(order,'read'))==1 && numel(run.LayerTiming)==2);
+    % Mosaics use the same policy, with capture replacing galvo playback.
+    mosaicPlan=openPlan;
+    mosaicPlan.Tiles=rmfield(mosaicPlan.Tiles,{'PathsXY_um','PathInfo'});
+    mosaicIO=rmfield(io,'Play'); mosaicIO.Capture=@capture;
+    captures=0; order={};
+    run=wpExecuteMosaicPlan(app,mosaicPlan,mosaicIO);
+    assert(strcmp(run.Status,'completed') && captures==2);
+    assert(sum(strcmp(order,'read'))==1);
     playMode='normal';
     wrongZ=true; order={}; beforeStops=zStops;
     mustFail(@()wpExecuteScanPlan(app,plan,io),'WPScan:ZPosition');
@@ -135,6 +150,12 @@ function testStageIntegration()
     assert(isequal(played{1}.LaserOn,stored.Tiles.PathInfo{2}.LaserOn));
     assert(isequal(played{2}.XY,stored.Tiles.PathsXY_um{1}));
     assert(isequal(played{2}.LaserOn,stored.Tiles.PathInfo{1}.LaserOn));
+    app.Config.Scanning.OpenLoopMotion=true;
+    result=startScanMapping(app,io);
+    assert(strcmp(result.Status,'completed') && result.OpenLoopMotion);
+    assert(isequaln(app.hScanPlan,stored)); % policy changes do not re-slice
+    app.Config.Scanning=rmfield(app.Config.Scanning,'OpenLoopMotion');
+
     setappdata(app.ObjectListBox,'WPSelectedObjectID',other.ID);
     [enabled,reason]=wpScanStartAvailability(app);
     assert(~enabled && contains(reason,'Select the object'));
@@ -209,6 +230,9 @@ function testStageIntegration()
         end
         played{end+1}=struct('XY',points,'LaserOn',laser);
         if all(laser), order{end+1}='play-on'; else, order{end+1}='play-masked'; end
+    end
+    function capture(~,~,~,check,beforeCapture)
+        check(); beforeCapture(); captures=captures+1;
     end
     function blank(), blanks=blanks+1; end
     function service(), calls=calls+1; end

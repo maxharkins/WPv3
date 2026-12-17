@@ -6,6 +6,7 @@ $inputStream = [IO.StreamReader]::new([Console]::OpenStandardInput())
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $port = $null
 $pending = $null
+$moveQueue = [Collections.Generic.Queue[object]]::new()
 $motionPossible = $false
 $simPosition = 0
 $simTarget = 0
@@ -154,12 +155,15 @@ try {
     $nextIdlePoll = $clock.ElapsedMilliseconds + 50
     $read = $inputStream.ReadLineAsync()
     while ($true) {
-        if ($read.IsCompleted) {
-            $line = $read.GetAwaiter().GetResult()
-            if ($null -eq $line -or $line -ceq 'close') { break }
-            $read = $inputStream.ReadLineAsync()
-            $request = $line | ConvertFrom-Json
-            $request | Add-Member -NotePropertyName receivedMs -NotePropertyValue $clock.ElapsedMilliseconds
+        if ($read.IsCompleted -or ($null -eq $pending -and $moveQueue.Count -gt 0)) {
+            $fromQueue=-not $read.IsCompleted
+            if ($fromQueue) { $request=$moveQueue.Dequeue() } else {
+                $line = $read.GetAwaiter().GetResult()
+                if ($null -eq $line -or $line -ceq 'close') { break }
+                $read = $inputStream.ReadLineAsync()
+                $request = $line | ConvertFrom-Json
+                $request | Add-Member -NotePropertyName receivedMs -NotePropertyValue $clock.ElapsedMilliseconds
+            }
             if ($request.op -ceq 'sample') {
                 if ($request.id -le 0) { throw 'Sample request requires a correlation ID' }
                 if ($null -eq $pending) {
@@ -171,6 +175,7 @@ try {
                 continue
             }
             if ($request.op -ceq 'stop') {
+                while ($moveQueue.Count -gt 0) { $cancelled=$moveQueue.Dequeue(); Publish 'stopped' $cancelled.id $null }
                 $position = StopMotion
                 if ($null -ne $pending) { Publish 'stopped' $pending.id $position }
                 $pending = $null
@@ -180,7 +185,16 @@ try {
             if ($request.op -cne 'move' -or $request.id -le 0 -or $request.z -ne [int]$request.z) {
                 throw 'Invalid worker request'
             }
-            if ($null -ne $pending) { Publish 'rejected' $request.id $null 'Z already has an active move'; continue }
+            if ($null -ne $pending) {
+                if ($request.queue -eq $true -and $moveQueue.Count -lt 128) { $moveQueue.Enqueue($request) }
+                else { Publish 'rejected' $request.id $null 'Z active or acquisition queue full' }
+                continue
+            }
+            if (-not $fromQueue -and $moveQueue.Count -gt 0) {
+                if ($request.queue -eq $true -and $moveQueue.Count -lt 128) { $moveQueue.Enqueue($request) }
+                else { Publish 'rejected' $request.id $null 'Z acquisition queue full or manual command during queued acquisition' }
+                continue
+            }
             $pending = $request
             if (Moving) { throw ("Z idle-state check failed at wpZWorker main idle loop: controller busy=true, required false (state check, no timeout)") }
             CheckLimits
@@ -193,7 +207,7 @@ try {
                 $pending = $null
                 continue
             }
-            if ($read.IsCompleted) {
+            if ($read.IsCompleted -and $request.queue -ne $true) {
                 Publish 'stopped' $request.id $position
                 $pending = $null
                 continue

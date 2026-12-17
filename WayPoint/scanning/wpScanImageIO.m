@@ -1,5 +1,6 @@
-function io=wpScanImageIO(app,settings,preparing)
+function io=wpScanImageIO(app,settings,preparing,openLoop)
     if nargin<3, preparing=false; end
+    if nargin<4, openLoop=false; end
 % ScanImage owns Z, beam and galvos. The worker owns only XY stage motion.
     if ~strcmpi(app.hSI.acqState,'idle')
         error('WPScan:ScanImageBusy','Stop ScanImage acquisition/focus before starting a scan.');
@@ -29,10 +30,13 @@ function io=wpScanImageIO(app,settings,preparing)
     z=wpGetZController(app);
     io=struct('ReadZ',@()z.read(@serviceStage),'MoveZ',@moveZ, ...
         'AwaitZ',@(token,service)z.await(token,service),'StopZ',@()z.stop(), ...
-        'Play',@play,'PlayPrepared',@playPrepared,'Close',@()lease.close(),'Blank',@blank);
+        'Play',@play,'PlayPrepared',@playPrepared,'Close',@closeIO,'Blank',@blank);
+    function closeIO()
+        lease.close();
+    end
     function token=moveZ(target)
         move=moveZaxis_fast(app.hSI,target,'Type','absolute','Frame','sample', ...
-            'Blocking',false,'QueryBefore',false,'QueryAfter',false, ...
+            'Blocking',false,'QueryBefore',false,'QueryAfter',false,'AssumePosition',openLoop, ...
             'Controller',z,'ServiceFcn',@serviceStage,'Timeout',z.Timeout_s);
         token=move.Token;
     end
@@ -63,12 +67,14 @@ function io=wpScanImageIO(app,settings,preparing)
             Lease=lease,WaveformID=id,Prepared=wave,BeforeOutput=@authorize, ...
             BeamLead_s=app.hSI.hScan2D.beamClockDelay);
         function authorize()
-            beforeOutput(); z.assertAt(request); authorized=true;
+            beforeOutput(); request=z.ActiveToken;
+            if ~openLoop, z.assertAt(request); end
+            authorized=true;
         end
         function poll()
             service();
             if authorized
-                wpCheckExposureFaults(app,z,request,control);
+                wpCheckExposureFaults(app,z,request,control,openLoop);
             else
                 if ~strcmpi(app.hSI.acqState,'idle')
                     error('WPScan:ScanImageBusy','ScanImage became active during WayPoint playback.');

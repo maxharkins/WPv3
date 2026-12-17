@@ -5,6 +5,8 @@ function run=wpExecuteScanPlan(app,plan,io)
         error('WPScan:Running','A scan is already running.');
     end
     validatePlan(plan);
+    openLoop=isfield(plan.Execution.Scanning,'OpenLoopMotion') && plan.Execution.Scanning.OpenLoopMotion;
+    mosaic=isfield(plan,'AcquisitionKind') && strcmp(plan.AcquisitionKind,'mosaic');
     app.isCancelled=false; app.isPaused=false;
     stage=wpRequireStage(app); wpWaitForStageReady(app);
     frame=wpStageFrame(stage);
@@ -13,15 +15,17 @@ function run=wpExecuteScanPlan(app,plan,io)
         current=wpScanImageIO(app,plan.Execution.ScanSettings,true);
         assert(isequaln(current.Signature,plan.Execution.Hardware),'WPScan:StalePlan', ...
             'ScanImage hardware, objective calibration or beam timing changed. Slice again.');
-        io=wpScanImageIO(app,plan.Execution.ScanSettings);
+        io=wpScanImageIO(app,plan.Execution.ScanSettings,false,openLoop);
     end
     io.Blank();
     setappdata(app.UIFigure,'WPScanRunning',true);
-    cleanup=onCleanup(@()finishScan(app,io));
+    setappdata(app.UIFigure,'WPScanMotionPaused',false);
+    cleanup=onCleanup(@()finishScan(app,io,openLoop));
     run=struct('Status','running','LayersCompleted',0,'XYResults',{{}}, ...
-        'LayerTiming',{{}},'SessionID',stage.SessionID,'StartedAt',datetime('now'),'Error','');
-    pendingXY='';
+        'OpenLoopMotion',openLoop,'LayerTiming',{{}},'SessionID',stage.SessionID,'StartedAt',datetime('now'),'Error','');
+    pendingXY=''; issuedXY={}; currentZ=NaN; target=[]; z=[]; token=[];
     try
+        if openLoop, currentZ=io.ReadZ(); end
         for t=1:numel(plan.Tiles)
             boundary();
             tile=plan.Tiles(t); target=tile.XY+frame.ZeroOffset;
@@ -33,24 +37,30 @@ function run=wpExecuteScanPlan(app,plan,io)
                 layerClock=tic;
                 boundary();
                 z=tile.Z(k);
-                currentZ=io.ReadZ();
+                if ~openLoop, currentZ=io.ReadZ(); end
                 if ~isscalar(currentZ) || ~isfinite(currentZ) || abs(z-currentZ)>=800
                     error('WPScan:ZGuard','Refusing a Z move of 800 µm or more.');
                 end
                 if firstLayer
-                    wpWaitForStageReady(app); checkReference();
-                    pendingXY=stage.moveTo(target,frame.ControlGeneration);
+                    if ~openLoop, wpWaitForStageReady(app); end
+                    checkReference();
+                    if openLoop, pendingXY=stage.moveToAssumed(target,frame.ControlGeneration);
+                    else, pendingXY=stage.moveTo(target,frame.ControlGeneration); end
+                    issuedXY{end+1}=pendingXY;
                     firstLayer=false;
                 end
                 service();
                 dispatch_s=toc(layerClock);
                 token=io.MoveZ(z); % XY and Z travel concurrently
+                if openLoop, currentZ=z; end
                 % Finish positioning before plotting, allocating or uploading
                 % large waveforms. Those operations can block MATLAB while
                 % the moving-stage watchdog needs timely servicing.
                 beforeOutput();
                 arrival_s=toc(layerClock);
-                if isfield(io,'PlayPrepared')
+                if mosaic
+                    beforeOutput(); io.Capture(t,k,z,@service,@beforeOutput);
+                elseif isfield(io,'PlayPrepared')
                     io.PlayPrepared(plan.PreparedWaveforms{tile.PreparedWaveformIDs(k)},tile.PreparedWaveformIDs(k),@service,@beforeOutput);
                 else
                     xy=tile.PathsXY_um{k}; laser=logical(tile.PathInfo{k}.LaserOn(:));
@@ -94,7 +104,7 @@ function run=wpExecuteScanPlan(app,plan,io)
         else
             run.Status='failed'; run.Error=err.message;
             recordRun(app,run);
-            rethrow(err);
+            throw(err);
         end
     end
     recordRun(app,run);
@@ -105,9 +115,20 @@ function run=wpExecuteScanPlan(app,plan,io)
             error('WPStage:Cancelled','Scan cancelled.');
         end
         if ~isempty(stage.ActiveFaults), stage.assertReady(); end
+        if openLoop
+            for commandIndex=numel(issuedXY):-1:1
+                outcome=stage.getResult(issuedXY{commandIndex});
+                if ~isempty(outcome) && ~strcmp(outcome.Status,'Succeeded')
+                    error('WPStage:MoveFailed','Asynchronous XY command failed: %s / %s.',outcome.Status,outcome.Code);
+                elseif ~isempty(outcome)
+                    run.XYResults{end+1}=outcome; issuedXY(commandIndex)=[];
+                end
+            end
+        end
     end
     function beforeOutput()
         boundary();
+        if openLoop, return; end
         if ~isempty(pendingXY)
             result=wpWaitForStageMove(app,pendingXY);
             run.XYResults{end+1}=result; pendingXY='';
@@ -127,10 +148,29 @@ function run=wpExecuteScanPlan(app,plan,io)
     end
     function boundary()
         service();
+        wasPaused=app.isPaused;
+        if wasPaused
+            io.Blank();
+            issuedXY={};
+            stage.stop(); io.StopZ(); wpWaitForStageReady(app);
+            setappdata(app.UIFigure,'WPScanMotionPaused',true);
+        end
         while app.isPaused
             service(); pause(0.02);
         end
+        if wasPaused, setappdata(app.UIFigure,'WPScanMotionPaused',false); end
         checkReference();
+        if wasPaused && ~isempty(target) && ~isempty(z)
+            io.Blank();
+            if openLoop, pendingXY=stage.moveToAssumed(target,frame.ControlGeneration);
+            else, wpWaitForStageReady(app); pendingXY=stage.moveTo(target,frame.ControlGeneration); end
+            issuedXY{end+1}=pendingXY;
+            resumeZ=io.ReadZ();
+            if ~isscalar(resumeZ) || ~isfinite(resumeZ) || abs(z-resumeZ)>=800
+                error('WPScan:ZGuard','Resume Z move is unknown or exceeds the 800 um guard.');
+            end
+            token=io.MoveZ(z); currentZ=z;
+        end
     end
     function checkReference()
         if isvalid(stage) && stage.SettingsRevision~=frame.SettingsRevision
@@ -152,7 +192,10 @@ function recordRun(app,run)
     end
 end
 
-function finishScan(app,io)
+function finishScan(app,io,openLoop)
+    if openLoop && isvalid(app) && ~isempty(app.Stage) && isvalid(app.Stage)
+        try, app.Stage.stop(); app.Stage.service(); catch, end
+    end
     if isfield(io,'Close'), io.Close(); end
     try
         io.Blank();
@@ -164,7 +207,10 @@ function finishScan(app,io)
     catch err
         warning('WPZ:StopUnconfirmed','Z stop could not be confirmed: %s',err.message);
     end
-    if isvalid(app) && isgraphics(app.UIFigure), setappdata(app.UIFigure,'WPScanRunning',false); end
+    if isvalid(app) && isgraphics(app.UIFigure)
+        setappdata(app.UIFigure,'WPScanRunning',false);
+        setappdata(app.UIFigure,'WPScanMotionPaused',false);
+    end
 end
 
 function validatePlan(plan)
@@ -174,6 +220,7 @@ function validatePlan(plan)
     for tile=reshape(plan.Tiles,1,[])
         validateattributes(tile.XY,{'numeric'},{'size',[1 2],'real','finite'});
         validateattributes(tile.Z,{'numeric'},{'vector','nonempty','real','finite'});
+        if isfield(plan,'AcquisitionKind') && strcmp(plan.AcquisitionKind,'mosaic'), continue; end
         if ~isfield(tile,'PathInfo') || ~iscell(tile.PathInfo) || numel(tile.PathInfo)~=numel(tile.Z)
             error('WPScan:Segments','Every layer must carry explicit per-segment laser state.');
         end
