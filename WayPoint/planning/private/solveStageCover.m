@@ -27,6 +27,11 @@ function [centers, stats] = solveStageCover(rectangles, coreSize)
     clear closeInput;
     [status,message]=system(sprintf('"%s" "%s" "%s" 2>&1',exe,input,output));
     if status~=0,error('WPPlan:Solver','Native covering failed: %s',message);end
+    [centers,stats]=readOutput(output);
+end
+
+function [centers,stats]=readOutput(output)
+% Close the result before the caller removes its directory, including on error.
     fid=fopen(output,'r');
     if fid<0,error('WPPlan:File','Native covering produced no output.');end
     closeOutput=onCleanup(@()fclose(fid)); %#ok<NASGU>
