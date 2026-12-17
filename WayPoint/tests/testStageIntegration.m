@@ -56,6 +56,15 @@ function testStageIntegration()
     assert(strcmp(run.Status,'completed') && captures==2);
     assert(sum(strcmp(order,'read'))==1);
     playMode='normal';
+    % A native mosaic performs one full GRAB per XY tile and never dispatches Z.
+    nativePlan=mosaicPlan; nativePlan.Imaging=struct('NativeScanImage',true);
+    nativeIO=struct('Capture',@nativeCapture); nativeCaptures=0; order={};
+    run=wpExecuteMosaicPlan(app,nativePlan,nativeIO);
+    assert(strcmp(run.Status,'completed') && nativeCaptures==numel(nativePlan.Tiles));
+    assert(~any(strcmp(order,'read')) && ~any(startsWith(order,'z')));
+    nativePlan.Execution.Scanning.OpenLoopMotion=false; nativeCaptures=0;
+    run=wpExecuteMosaicPlan(app,nativePlan,nativeIO);
+    assert(strcmp(run.Status,'completed') && nativeCaptures==numel(nativePlan.Tiles));
     wrongZ=true; order={}; beforeStops=zStops;
     mustFail(@()wpExecuteScanPlan(app,plan,io),'WPScan:ZPosition');
     assert(~any(startsWith(order,'play')) && zStops>beforeStops);
@@ -233,6 +242,9 @@ function testStageIntegration()
     end
     function capture(~,~,~,check,beforeCapture)
         check(); beforeCapture(); captures=captures+1;
+    end
+    function nativeCapture(~,check,beforeCapture)
+        check(); beforeCapture(); nativeCaptures=nativeCaptures+1;
     end
     function blank(), blanks=blanks+1; end
     function service(), calls=calls+1; end

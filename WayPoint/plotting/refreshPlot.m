@@ -2,6 +2,8 @@ function refreshPlot(hWP)
     % Rebuild scene graphics only. Stage polling never calls this function.
     if ~isprop(hWP,'SceneAxes') && ~isfield(hWP,'SceneAxes'), return; end
     axesList = [hWP.SceneAxes hWP.ZViewAxes];
+    viewLimits=[hWP.SceneAxes.XLim hWP.SceneAxes.YLim];
+    viewGuard=onCleanup(@()restoreXYView(hWP.SceneAxes,viewLimits));
     for ax = axesList
         delete(findall(ax,'Tag','WPSceneObject'));
         ax.NextPlot = 'add';
@@ -63,5 +65,11 @@ function interact(app,index,projection,source)
         beginSceneObjectDrag(app,source);
     else
         setSceneObjectZ(app);
+    end
+end
+
+function restoreXYView(ax,limits)
+    if isgraphics(ax)
+        set(ax,'XLim',limits(1:2),'YLim',limits(3:4));
     end
 end

@@ -6,12 +6,14 @@ function ctx = wpEnsureDailyExperimentFolder(varargin)
     p = inputParser;
     p.addParameter('DateTime', datetime('now'), @(x) isa(x, 'datetime') && isscalar(x));
     p.addParameter('Create', true, @(x) islogical(x) && isscalar(x));
+    p.addParameter('ExperimentsRoot','',@(x)ischar(x)||(isstring(x)&&isscalar(x)));
     p.parse(varargin{:});
 
     ts = p.Results.DateTime;
     doCreate = p.Results.Create;
 
-    rootDir = resolveExperimentsRoot(doCreate);
+    rootDir = char(p.Results.ExperimentsRoot);
+    if isempty(rootDir), rootDir = resolveExperimentsRoot(doCreate); end
     if isempty(rootDir)
         error('Could not resolve Experiments root directory.');
     end

@@ -27,6 +27,8 @@ function initializeApp(hWP)
 
     assignSettings(hWP)
 
+    setupMosaicControls(hWP);
+
     setupVirtualStage(hWP)
 end
 

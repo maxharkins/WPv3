@@ -30,6 +30,10 @@ function out = grab_and_save_with_metadata(varargin)
     ip.addParameter('Config', [], @(x)isempty(x) || isstruct(x));
     ip.addParameter('Metadata', struct(), @(x)isstruct(x) || ischar(x) || (isstring(x) && isscalar(x)));
     ip.addParameter('TimeoutSec', 120, @(x)isnumeric(x) && isscalar(x) && isfinite(x) && x > 0);
+    ip.addParameter('ServiceFcn',@()[],@(x)isa(x,'function_handle'));
+    ip.addParameter('BeforeGrab',@()[],@(x)isa(x,'function_handle'));
+    ip.addParameter('PositionMetadata',struct(),@isstruct);
+    ip.addParameter('PageMetadataFcn',[],@(x)isempty(x)||isa(x,'function_handle'));
     ip.parse(varargin{:});
 
     hSI = ip.Results.HSI;
@@ -58,12 +62,13 @@ function out = grab_and_save_with_metadata(varargin)
             'logFilePath/logFileStem is empty. Configure basename first.');
     end
 
-    waitForIdle(hSI, timeoutSec, 'before startGrab');
+    waitForIdle(hSI, timeoutSec, 'before startGrab',ip.Results.ServiceFcn);
     counterUsed = hSI.hScan2D.logFileCounter;
     tStart = now;
 
+    ip.Results.BeforeGrab();
     hSI.startGrab();
-    waitForIdle(hSI, timeoutSec, 'after startGrab');
+    waitForIdle(hSI, timeoutSec, 'after startGrab',ip.Results.ServiceFcn);
 
     files = discoverAcqFiles(saveDir, stem, counterUsed, tStart);
     if isempty(files)
@@ -81,9 +86,13 @@ function out = grab_and_save_with_metadata(varargin)
     end
     meta = mergeMetadata(meta, normalizeUserMetadata(userMeta));
     meta = mergeMetadata(meta, foundMeta);
+    meta = mergeMetadata(meta, ip.Results.PositionMetadata);
 
+    pageIndex=zeros(0,5); planeMetadata={};
     for i = 1:numel(files)
-        patchTiffMetadata(files{i}, meta);
+        [index,planes]=patchTiffMetadata(files{i},meta,ip.Results.PageMetadataFcn);
+        pageIndex=[pageIndex;index repmat(i,size(index,1),1)]; %#ok<AGROW>
+        planeMetadata=[planeMetadata planes]; %#ok<AGROW>
     end
 
     out = struct();
@@ -92,11 +101,14 @@ function out = grab_and_save_with_metadata(varargin)
     out.saveDir = saveDir;
     out.fileStem = stem;
     out.metadata = meta;
+    out.pageIndex=pageIndex;
+    out.planeMetadata=planeMetadata;
 end
 
-function waitForIdle(hSI, timeoutSec, phase)
+function waitForIdle(hSI, timeoutSec, phase,service)
     t = tic;
     while ~strcmpi(hSI.acqState, 'idle')
+        service();
         if toc(t) > timeoutSec
             error('grab_and_save_with_metadata:IdleTimeout', ...
                 'Timed out waiting for idle %s. Current acqState: %s', phase, hSI.acqState);
@@ -190,33 +202,35 @@ function pdt = getImagingPdt(hSI)
     end
 end
 
-function patchTiffMetadata(filePath, metadata)
-    payload = jsonencode(metadata);
+function [index,planes]=patchTiffMetadata(filePath, metadata,pageMetadataFcn)
+    index=zeros(0,4); planes={};
     marker = 'CustomMetadataJSON:';
 
+    pages = imfinfo(filePath);
     t = Tiff(filePath, 'r+');
     c = onCleanup(@()safeCloseTiff(t));
 
-    done = false;
-    while ~done
+    for directory = 1:numel(pages)
+        t.setDirectory(directory);
         oldDesc = '';
         try
             oldDesc = t.getTag('ImageDescription');
         catch
         end
 
-        newDesc = upsertMetadataBlob(oldDesc, marker, payload);
+        md=metadata;
+        if ~isempty(pageMetadataFcn), md=mergeMetadata(md,pageMetadataFcn(oldDesc)); end
+        if isfield(md,'tile_index') && isfield(md,'z_index')
+            index(end+1,:)=[md.tile_index md.z_index directory directory]; %#ok<AGROW>
+        end
+        planes{end+1}=md; %#ok<AGROW>
+        newDesc = upsertMetadataBlob(oldDesc, marker, jsonencode(md));
         t.setTag('ImageDescription', newDesc);
         t.rewriteDirectory();
 
-        done = t.lastDirectory();
-        if ~done
-            t.nextDirectory();
-        end
     end
 
     clear c;
-    t.close();
 end
 
 function desc = upsertMetadataBlob(oldDesc, marker, payload)

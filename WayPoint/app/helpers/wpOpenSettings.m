@@ -35,7 +35,7 @@ function wpOpenSettings(app)
     uilabel(g,'Text','Imaging zoom (×)');
     imaging=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
         'Value',app.Config.Imaging.Zoom,'ValueChangedFcn',@imagingChanged);
-    imaging.Tooltip='Imaging FOV and mosaic acquisition zoom; execution not connected yet.';
+    imaging.Tooltip='Imaging FOV and mosaic acquisition zoom.';
     uilabel(g,'Text','Scanning zoom bounds (×)');
     scanning=uispinner(g,'Limits',[1 Inf],'Step',0.1, ...
         'Value',app.Config.Scanning.Zoom,'ValueChangedFcn',@scanningChanged);
