@@ -11,6 +11,11 @@ classdef VirtualStageTransport < handle
         WriteBuffer = []
         Incoming = uint8([])
         Epoch
+        LastSyncSent = -Inf
+        LastSyncReceived = -Inf
+        LastSyncRTT = NaN
+        LastResponse = struct()
+        LastFailure = struct()
         NextConnect = 0
         SyncNonce = ''
         SyncStarted = 0
@@ -27,12 +32,26 @@ classdef VirtualStageTransport < handle
             validateattributes(token,{'char'},{'row'});
             if numel(token)<16, error('VirtualStage:Token','Token must have at least 16 characters.'); end
             obj.Port=port; obj.Token=token; obj.Epoch=tic;
-            obj.Stage=VirtualStage(@(e) obj.send(e),'PumpFcn',@() obj.pump(),varargin{:});
+            obj.Stage=VirtualStage(@(e) obj.send(e),'PumpFcn',@() obj.pump(),'DiagnosticsFcn',@() obj.diagnostics(),varargin{:});
         end
         function delete(obj)
             obj.Closed=true;
             obj.closeSocket();
             if ~isempty(obj.Stage) && isvalid(obj.Stage), delete(obj.Stage); end
+        end
+        function d=diagnostics(obj,includeFailure)
+            if nargin<2, includeFailure=true; end
+            now=toc(obj.Epoch);
+            pendingAge=0;
+            if ~isempty(obj.SyncNonce), pendingAge=now-obj.SyncStarted; end
+            d=struct('Clock','seconds since transport creation','Now_s',now, ...
+                'LastSyncRequest_s',obj.LastSyncSent,'LastSyncResponse_s',obj.LastSyncReceived, ...
+                'LastSyncResponseAge_s',now-obj.LastSyncReceived,'LastSyncRTT_s',obj.LastSyncRTT, ...
+                'PendingSyncAge_s',pendingAge,'SyncTimeout_s',1, ...
+                'ConnectTimeout_s',2,'HandshakeTimeout_s',5, ...
+                'HandshakeReady',obj.HandshakeReady,'QueuedMessages',numel(obj.Outgoing), ...
+                'BufferedInputBytes',numel(obj.Incoming),'LastResponse',obj.LastResponse);
+            if includeFailure, d.LastFailure=obj.LastFailure; end
         end
         function pump(obj)
             if obj.Closed || obj.Pumping, return; end
@@ -57,7 +76,7 @@ classdef VirtualStageTransport < handle
                 end
                 if ~obj.Channel.isConnected()
                     if ~obj.Channel.finishConnect()
-                        if now-obj.ConnectStarted>2, error('VirtualStage:ConnectTimeout','TCP connect timed out.'); end
+                        if now-obj.ConnectStarted>2, error('VirtualStage:ConnectTimeout','XY TCP connect check failed at VirtualStageTransport.pump: elapsed %.3f s > timeout 2.000 s.',now-obj.ConnectStarted); end
                         return;
                     end
                 end
@@ -65,7 +84,7 @@ classdef VirtualStageTransport < handle
                 % A previous heartbeat RTT cannot bound a delayed pushed snapshot.
                 if isempty(obj.SyncNonce) && now>=obj.NextSync
                     obj.SyncNonce=char(java.util.UUID.randomUUID());
-                    obj.SyncStarted=now;
+                    obj.SyncStarted=now; obj.LastSyncSent=now;
                     obj.Outgoing{end+1}=struct('Type','Sync','Nonce',obj.SyncNonce,'ClientID',obj.Stage.ClientID);
                 end
                 for k=1:128
@@ -97,6 +116,9 @@ classdef VirtualStageTransport < handle
                         error('VirtualStage:Protocol','Unexpected synchronization response.');
                     end
                     elapsed=toc(obj.Epoch)-obj.SyncStarted;
+                    obj.LastSyncReceived=toc(obj.Epoch); obj.LastSyncRTT=elapsed;
+                    obj.LastResponse=struct('Type',packet.Type,'Nonce',packet.Nonce, ...
+                        'MessageCount',numel(packet.Messages));
                     obj.SyncNonce=''; obj.NextSync=toc(obj.Epoch)+0.05;
                     % A buffered response is old data, not a broken socket.
                     % Include its age below; the next Sync obtains fresh data.
@@ -105,6 +127,13 @@ classdef VirtualStageTransport < handle
                     for j=1:numel(messages)
                         if ~isvalid(obj), return; end
                         m=messages{j};
+                        if isfield(m,'State')
+                            obj.LastResponse.MotionState=m.State.MotionState;
+                            obj.LastResponse.Position=m.State.Position;
+                            obj.LastResponse.TargetPosition=m.State.TargetPosition;
+                            obj.LastResponse.SampleAge_s=m.SampleAge_s;
+                            obj.LastResponse.SessionID=m.SessionID;
+                        end
                         if isfield(m,'State')
                             if isempty(m.SampleAge_s), m.SampleAge_s=Inf; end
                             m.TransportDelayBound_s=elapsed;
@@ -143,13 +172,15 @@ classdef VirtualStageTransport < handle
                 if ~isempty(obj.SyncNonce) && toc(obj.Epoch)-obj.SyncStarted>1
                     % Check only after draining the socket. A long MATLAB/NI
                     % call may have delayed receipt of an existing response.
-                    error('VirtualStage:SyncTimeout','Worker did not return a synchronization response.');
+                    error('VirtualStage:SyncTimeout','XY TCP sync response check failed at VirtualStageTransport.pump: elapsed %.3f s > timeout 1.000 s; last response age %.3f s; last RTT %.3f s.',toc(obj.Epoch)-obj.SyncStarted,toc(obj.Epoch)-obj.LastSyncReceived,obj.LastSyncRTT);
                 end
                 if strcmp(obj.Stage.ConnectionState,'Connecting') && now-obj.ConnectStarted>5
-                    error('VirtualStage:HandshakeTimeout','Worker did not complete the hardware handshake.');
+                    error('VirtualStage:HandshakeTimeout','XY handshake check failed at VirtualStageTransport.pump: elapsed %.3f s > timeout 5.000 s.',now-obj.ConnectStarted);
                 end
             catch err
                 if ~isvalid(obj), return; end
+                obj.LastFailure=struct('Identifier',err.identifier,'Message',err.message, ...
+                    'At_s',toc(obj.Epoch),'Transport',obj.diagnostics(false));
                 obj.closeSocket(); obj.NextConnect=toc(obj.Epoch)+0.5;
                 obj.Stage.transportLost(err.message);
             end

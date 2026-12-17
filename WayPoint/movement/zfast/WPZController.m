@@ -27,7 +27,7 @@ classdef WPZController < handle
             if nargin<3, service=@()[]; end
             validateattributes(target,{'numeric'},{'scalar','real','finite'});
             service(); state=obj.healthy();
-            assert(~state.Moving && state.PendingID==0,'WPZ:Moving','Z is already moving.');
+            assert(~state.Moving && state.PendingID==0,'WPZ:Moving','Z idle check failed at WPZController.begin: moving=%d, pending ID=%d; required moving=0 and pending ID=0 (state check, no timeout).',state.Moving,state.PendingID);
             % A cached transform is usable only after the adapter validates age.
             obj.read(service); frame=obj.frame();
             try
@@ -38,7 +38,7 @@ classdef WPZController < handle
                 end
                 after=obj.healthy();
                 assert(strcmp(state.SessionID,after.SessionID) && after.SubmittedID>state.SubmittedID, ...
-                    'WPZ:Dispatch','ScanImage did not submit a new Z move in the current session.');
+                    'WPZ:Dispatch','Z dispatch check failed at WPZController.begin: session changed or submitted ID did not advance (state check, no timeout).');
                 token=struct('SessionID',after.SessionID,'MoveID',after.SubmittedID, ...
                     'Target_um',double(target),'Frame',frame);
                 obj.ActiveToken=token;
@@ -53,11 +53,11 @@ classdef WPZController < handle
                 obj.Motor.moveWaitForFinish(obj.Timeout_s,@checkedService);
                 state=obj.validateToken(token);
                 assert(state.CompletedID==token.MoveID && state.PendingID==0 && ~state.Moving, ...
-                    'WPZ:Completion','Z completion does not match the requested move.');
+                    'WPZ:Completion','Z completion check failed at WPZController.await: completed ID=%d, required ID=%d; pending ID=%d (required 0), moving=%d (required 0). State check, no timeout.',state.CompletedID,token.MoveID,state.PendingID,state.Moving);
                 z=obj.read(@checkedService);
                 obj.validateToken(token);
                 assert(abs(z-token.Target_um)<=obj.Tolerance_um,'WPZ:Position', ...
-                    'Fresh sample Z %g um differs from target %g um.',z,token.Target_um);
+                    'Z position check failed at WPZController.await: actual %g um, target %g um, error %.3f um > tolerance %.3f um (position check, no timeout).',z,token.Target_um,abs(z-token.Target_um),obj.Tolerance_um);
             catch err
                 obj.stopAfterError(); rethrow(err);
             end
@@ -68,15 +68,15 @@ classdef WPZController < handle
         function assertAt(obj,token)
             state=obj.validateToken(token);
             assert(state.CompletedID==token.MoveID && state.PendingID==0 && ~state.Moving, ...
-                'WPZ:Moving','Z moved or has no matching completion during playback.');
+                'WPZ:Moving','Z completion check failed at WPZController.assertAt: completed ID=%d, required ID=%d; pending ID=%d (required 0), moving=%d (required 0). State check, no timeout.',state.CompletedID,token.MoveID,state.PendingID,state.Moving);
             assert(state.PositionAge_s<=.35,'WPZ:Stale', ...
-                ['Z feedback is not fresh enough to start exposure: position age %.3f s (limit 0.350 s), ' ...
+                ['Z freshness check failed at WPZController.assertAt: position age %.3f s (limit 0.350 s), ' ...
                 'pending sample %.3f s, last reply %.3f s, timer running %g, worker alive %g.'], ...
                 state.PositionAge_s,diagnostic(state,'PendingSampleAge_s'), ...
                 diagnostic(state,'LastReplyAge_s'),diagnostic(state,'TimerRunning'), ...
                 diagnostic(state,'WorkerAlive'));
             z=obj.sampleZ();
-            assert(abs(z-token.Target_um)<=obj.Tolerance_um,'WPZ:Position','Z left the exposure plane.');
+            assert(abs(z-token.Target_um)<=obj.Tolerance_um,'WPZ:Position','Z position check failed at WPZController.assertAt: error %.3f um > tolerance %.3f um (position check, no timeout).',abs(z-token.Target_um),obj.Tolerance_um);
         end
         function stop(obj)
             state=obj.Motor.getMoveState();
@@ -87,9 +87,9 @@ classdef WPZController < handle
         end
         function state=healthy(obj)
             state=obj.Motor.getMoveState();
-            assert(isempty(state.Fault),'WPZ:Fault','Z adapter fault: %s',state.Fault);
+            assert(isempty(state.Fault),'WPZ:Fault','Z adapter-health check failed at WPZController.healthy: %s',state.Fault);
             if isprop(obj.Motors,'errorTf')
-                assert(~obj.Motors.errorTf,'WPZ:Fault','ScanImage reports a motor fault.');
+                assert(~obj.Motors.errorTf,'WPZ:Fault','Z ScanImage-health check failed at WPZController.healthy: errorTf=true (required false; state check, no timeout).');
             end
         end
     end
@@ -98,8 +98,8 @@ classdef WPZController < handle
             state=obj.healthy();
             assert(isstruct(token) && strcmp(state.SessionID,token.SessionID) && ...
                 state.SubmittedID==token.MoveID && isequaln(obj.frame(),token.Frame), ...
-                'WPZ:Token','Z session, move or coordinate frame changed.');
-            assert(isequaln(obj.ActiveToken,token),'WPZ:Token','Z token was superseded or stopped.');
+                'WPZ:Token','Z identity check failed at WPZController.validateToken: session, move ID or coordinate frame differs from the scan token (identity check, no timeout).');
+            assert(isequaln(obj.ActiveToken,token),'WPZ:Token','Z active-token check failed at WPZController.validateToken: token superseded or stopped (identity check, no timeout).');
         end
         function value=sampleZ(obj)
             if isprop(obj.Motors,'hSI') && isprop(obj.Motors,'hCSSampleRelative')

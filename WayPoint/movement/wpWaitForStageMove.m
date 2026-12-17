@@ -21,23 +21,25 @@ function result=wpWaitForStageMove(app,id)
         result=stage.getResult(id);
         if ~isempty(result), break; end
         if ~isempty(stopStarted) && toc(stopStarted)>stage.Settings.StopTimeout_s+2
-            error('WPStage:Cancelled','Scan cancelled; XY stop outcome is unknown.');
+            error('WPStage:Cancelled','XY cancellation stop wait failed at wpWaitForStageMove: elapsed %.3f s > timeout %.3f s; stop outcome unknown.',toc(stopStarted),stage.Settings.StopTimeout_s+2);
         end
         if toc(started)>timeout
+            elapsed=toc(started);
             stage.stop();
-            error('WPStage:WaitTimedOut','XY move outcome is unknown; stop requested. Scan aborted.');
+            error('WPStage:WaitTimedOut','XY result wait failed at wpWaitForStageMove: elapsed %.3f s > timeout %.3f s; outcome unknown; stop requested.',elapsed,timeout);
         end
         pause(0.01);
     end
     if ~isempty(stopStarted) || app.isCancelled, error('WPStage:Cancelled','Scan cancelled during XY motion.'); end
     if ~strcmp(result.Status,'Succeeded')
-        error('WPStage:MoveFailed','XY move %s: %s.',result.Status,result.Code);
+        if ~isfield(result,'Message'), result.Message='Worker provided no failure detail; restart the updated worker.'; end
+        error('WPStage:MoveFailed','XY command result check failed at wpWaitForStageMove: status=%s, code=%s. %s',result.Status,result.Code,result.Message);
     end
     if ~isfield(result,'CompletionQuality') || ~strcmp(result.CompletionQuality,'Verified')
-        error('WPStage:UnverifiedMove','Acquisition requires verified XY completion.');
+        error('WPStage:UnverifiedMove','XY completion-quality check failed at wpWaitForStageMove: required Verified (state check, no timeout).');
     end
     wpWaitForStageReady(app);
-    if ~stage.IsSettled, error('WPStage:NotSettled','XY settling is not verified.'); end
+    if ~stage.IsSettled, error('WPStage:NotSettled','XY settling check failed at wpWaitForStageMove: IsSettled=0, required 1; motion=%s (state check, no timeout).',stage.MotionState); end
 end
 function checkUI(app)
     if ~isvalid(app) || ~isgraphics(app.UIFigure)

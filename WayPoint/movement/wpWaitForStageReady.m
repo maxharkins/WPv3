@@ -11,7 +11,10 @@ function wpWaitForStageReady(app,timeout_s)
             error('WPStage:ReferenceChanged','The XY client changed while waiting for feedback.');
         end
         if stage.IsReady, return; end
-        if strcmp(stage.ConnectionState,'Faulted') || ~isempty(stage.ActiveFaults) || toc(started)>timeout_s
+        if toc(started)>timeout_s
+            error('WPStage:ReadyTimeout','XY readiness wait failed at wpWaitForStageReady: elapsed %.3f s > timeout %.3f s. %s',toc(started),timeout_s,stage.failedChecks());
+        end
+        if strcmp(stage.ConnectionState,'Faulted') || ~isempty(stage.ActiveFaults)
             stage.assertReady();
         end
         pause(.01);

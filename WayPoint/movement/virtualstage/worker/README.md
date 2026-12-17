@@ -190,3 +190,25 @@ The tests exercise the state machine, actual socket framing, MATLAB Java NIO and
 JSON conversion, moves, limits, stop, lease loss, reconnects and mandatory COMP
 verification. On POSIX, they also pause the simulated hardware child to confirm
 that server heartbeats continue while hardware samples age. They do not validate real controller motion or a vendor adapter.
+
+## MATLAB failure diagnostics
+
+Scan failures append `XY diagnostics:` to the error and retain the structured
+snapshot in `getappdata(app.UIFigure,'WPLastScanRun').XYDiagnostics`.
+`app.Stage.diagnostics()` also returns a snapshot without querying hardware.
+It includes XY position/target/offset, motion state, feedback and heartbeat ages,
+configured deadlines (including the worker client lease), and TCP synchronization
+request/response times, last round trip, pending request age and response summary.
+Transport times are seconds since transport creation, not wall-clock timestamps.
+`Transport.LastFailure` preserves transport evidence before socket reset; it may
+refer to an earlier failure after recovery. Inf/NaN denote unavailable samples.
+The response summary excludes authentication tokens. Client lease duration is
+reported from settings; the worker's actual lease age is not measured by MATLAB.
+Restart WayPoint to load these class changes. No timeout or motion policy changes
+are made by diagnostic collection.
+
+XY errors identify the failed check and function. Deadline errors report measured
+elapsed time and the applied timeout; readiness errors list each failing gate.
+Position and state checks explicitly have no timeout. Worker-side move/lease
+expiry evidence is retained at the triggering sample, before stop verification.
+Restart both WayPoint and the XY worker for these messages.

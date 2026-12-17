@@ -98,3 +98,13 @@ the upload -> Z verification -> task-start ordering without hardware.
 Simulator timing is not a measurement of real travel or optical settling.
 Verify real dispatch latency, readback age, stop behavior, and settled focus
 with the beam disabled before exposure.
+
+### Failure messages
+
+Z response, fresh-position, arrival and stop deadline errors name the function
+and report elapsed time versus the applied limit. Sample/stop/move response
+watchdogs report each expired request separately. Position checks report error
+versus tolerance; busy/completion checks report observed and required state or
+command IDs and identify themselves as state checks without a timeout. Worker
+serial and motion deadlines include the elapsed milliseconds and budget.
+Restart ScanImage to reload the adapter and its Z worker after updating.

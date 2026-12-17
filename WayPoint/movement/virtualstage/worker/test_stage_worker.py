@@ -77,6 +77,7 @@ class WorkerTests(unittest.TestCase):
         self.engine.lease -= 10
         self.settle()
         self.assertEqual(self.result(e)['Code'], 'LeaseExpired')
+        self.assertIn('check failed at Engine.', self.result(e)['Message'])
         self.assertIsNone(self.engine.owner)
 
     def test_settings_and_old_session(self):
@@ -117,6 +118,9 @@ class WorkerTests(unittest.TestCase):
         e = self.send('moveTo', {'Position': [500, 500]})
         self.settle()
         self.assertEqual(self.result(e)['Status'], 'TimedOut')
+        self.assertIn('move deadline check failed at Engine.poll', self.result(e)['Message'])
+        self.assertIn('elapsed', self.result(e)['Message'])
+        self.assertIn('timeout 0.005 s', self.result(e)['Message'])
         e = self.send('disconnect')
         self.settle()
         self.assertEqual(self.result(e)['Status'], 'Succeeded')

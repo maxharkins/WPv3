@@ -230,6 +230,7 @@ class Engine:
         self.active = None
         self.stop_requests = []
         self.stop_reason = None
+        self.stop_detail = ""
         self.stop_deadline = math.inf
         self.settle_start = None
         self.previous = None
@@ -269,6 +270,10 @@ class Engine:
         self.emit(self.snapshot())
 
     def reject(self, e, code, message=""):
+        if not message:
+            message = (f"XY command validation check failed at Engine.command: {code}; "
+                       f"motion={self.state['MotionState']}, active move={self.state['ActiveMoveID']}, "
+                       f"position={self.state['Position']} (state/validation check, no timeout)")
         self.finish(e, "Rejected", code, message)
 
     def finish(self, e, status, code, message=""):
@@ -297,7 +302,7 @@ class Engine:
         if command == "clientGone":
             if e.get("ClientID") == self.owner:
                 if self.active or self.state["MotionState"] not in {"Idle", "Unknown"}:
-                    self.begin_stop("LeaseExpired")
+                    self.begin_stop("LeaseExpired", "XY client connection check failed at Engine.command(clientGone): controlling socket closed (event check, no timeout)")
                 self.owner = None
                 self.publish()
             return
@@ -327,8 +332,9 @@ class Engine:
         if len(self.ledger) >= 10000:
             raise ValueError("Session command ledger full; reconnect with a fresh worker session")
         self.ledger[e["CommandID"]] = dict(envelope=e, fingerprint=fingerprint, start=self.clock())
-        if self.clock() - e.get("_ReceivedAt", self.clock()) > self.settings["ClientLeaseTimeout_s"]:
-            self.reject(e, "ClientLeaseExpired")
+        queued_age = self.clock() - e.get("_ReceivedAt", self.clock())
+        if queued_age > self.settings["ClientLeaseTimeout_s"]:
+            self.reject(e, "ClientLeaseExpired", f"XY queued command lease check failed at Engine.command: elapsed {queued_age:.3f} s > timeout {self.settings['ClientLeaseTimeout_s']:.3f} s")
             return
         if command == "connect":
             if self.owner not in (None, e["ClientID"]):
@@ -432,10 +438,11 @@ class Engine:
         limits = self.settings["SoftLimits_um"]
         return limits is not None and all(lo <= p <= hi for p, (lo, hi) in zip(position, limits))
 
-    def begin_stop(self, reason):
+    def begin_stop(self, reason, detail=""):
         if self.state["MotionState"] == "Stopping":
             return
         self.stop_reason = reason
+        self.stop_detail = detail
         self.stop_deadline = self.clock() + self.settings["StopTimeout_s"]
         self.state.update(MotionState="Stopping", Settled=False)
         self.settle_start = None
@@ -463,7 +470,7 @@ class Engine:
         pos, busy, limits = self.backend.read()
         now = self.clock()
         if now - started > self.settings["PositionStaleTimeout_s"]:
-            raise RuntimeError("StaleHardwareRead: device query exceeded freshness deadline")
+            raise RuntimeError(f"StaleHardwareRead: XY hardware read check failed at Engine.poll: elapsed {now-started:.3f} s > timeout {self.settings['PositionStaleTimeout_s']:.3f} s")
         sample_gap = now - self.previous_time
         stationary = self.previous is not None and max(abs(a-b) for a, b in zip(pos, self.previous)) <= self.settings["StationaryEpsilon_um"]
         self.state.update(Position=pos, PositionValid=self.backend.source != "Unknown",
@@ -472,10 +479,10 @@ class Engine:
         if self.active and (limits["Asserted"] or not self.within_limits(pos)):
             self.begin_stop("LimitHit")
         if self.active and now >= self.deadline and self.state["MotionState"] != "Stopping":
-            self.begin_stop("TimedOut")
+            self.begin_stop("TimedOut", f"XY move deadline check failed at Engine.poll: elapsed {now-self.deadline+self.settings['MoveTimeout_s']:.3f} s >= timeout {self.settings['MoveTimeout_s']:.3f} s; busy={busy}, position={pos}, target={self.state['TargetPosition']}, tolerance={self.settings['PositionTolerance_um']} um per axis")
         if self.owner and now - self.lease >= self.settings["ClientLeaseTimeout_s"]:
             if self.active or busy or self.state["MotionState"] not in {"Idle", "Unknown"}:
-                self.begin_stop("LeaseExpired")
+                self.begin_stop("LeaseExpired", f"XY moving-client lease check failed at Engine.poll: elapsed {now-self.lease:.3f} s >= timeout {self.settings['ClientLeaseTimeout_s']:.3f} s")
                 self.owner = None
             # Stationary ownership follows the live TCP connection. MATLAB
             # can be busy with finite DAQ output without surrendering XY.
@@ -495,7 +502,7 @@ class Engine:
                 self.state.update(MotionState="Idle", Settled=True, MotionSource="None", ActiveMoveID="")
                 if self.active:
                     status = "Succeeded" if not stopping else {"TimedOut":"TimedOut", "LimitHit":"Failed"}.get(self.stop_reason, "Cancelled")
-                    self.finish(self.active, status, self.stop_reason if stopping else "Reached")
+                    self.finish(self.active, status, self.stop_reason if stopping else "Reached", self.stop_detail if stopping else "")
                     self.active = None
                 requests, self.stop_requests = self.stop_requests, []
                 for e in requests:
@@ -508,7 +515,7 @@ class Engine:
             if not stopping:
                 self.state.update(MotionState="Moving", MotionSource="Command" if self.active else "External", Settled=False)
         if stopping and self.clock() >= self.stop_deadline and self.state["MotionState"] != "Idle":
-            self.fail("StopTimedOut", "Hardware stop could not be verified")
+            self.fail("StopTimedOut", f"XY stop verification check failed at Engine.poll: elapsed {self.clock()-self.stop_deadline+self.settings['StopTimeout_s']:.3f} s >= timeout {self.settings['StopTimeout_s']:.3f} s. Original trigger: {self.stop_reason}. {self.stop_detail}")
         self.previous, self.previous_time = pos[:], now
         self.publish()
 

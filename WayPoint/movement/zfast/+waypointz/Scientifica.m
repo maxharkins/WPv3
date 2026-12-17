@@ -177,7 +177,7 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 pause(.005);
                 obj.service();
             end
-            error('WayPointZ:UnknownPosition','WayPoint Z position is unavailable or stale. %s',obj.errorMsg);
+            error('WayPointZ:UnknownPosition','Z fresh-position check failed at Scientifica.requirePosition: position age %.3f s, allowed %.3f s; wait elapsed %.3f s, timeout 1.000 s; moving=%d, initialized=%d. %s',obj.positionAge(),maxAge,toc(started),obj.isMoving,obj.isHomed,obj.errorMsg);
         end
 
         function tf = queryMoving(obj)
@@ -216,14 +216,15 @@ classdef Scientifica < dabs.resources.devices.MotorController
             while obj.PendingId~=0 && isempty(obj.errorMsg)
                 service(); obj.service();
                 if obj.PendingId~=0 && toc(started)>=timeout
+                    elapsed=toc(started); pending=obj.PendingId;
                     obj.stop();
-                    obj.fault('Timed out waiting for verified Z arrival');
+                    obj.fault(sprintf('Z arrival wait failed at Scientifica.moveWaitForFinish: elapsed %.3f s >= timeout %.3f s; pending move %d.',elapsed,timeout,pending));
                     break;
                 end
                 if obj.PendingId~=0, pause(.005); end
             end
             assert(isempty(obj.errorMsg) && strcmp(obj.LastResult,'complete'), ...
-                'WayPointZ:MoveFailed','Z arrival was not verified. %s %s',obj.LastResult,obj.errorMsg);
+                'WayPointZ:MoveFailed','Z result check failed at Scientifica.moveWaitForFinish: result=%s (required complete), fault=%s; wait elapsed %.3f s, configured timeout %.3f s. A result/state failure does not necessarily mean this timeout expired.',obj.LastResult,obj.errorMsg,toc(started),timeout);
         end
 
         function stop(obj)
@@ -251,7 +252,7 @@ classdef Scientifica < dabs.resources.devices.MotorController
                         'Z worker exited without a confirmed stop. Original fault: %s',obj.errorMsg);
                 end
                 if toc(started)>timeout
-                    error('WayPointZ:StopUnconfirmed','Z stop acknowledgement was not received.');
+                    error('WayPointZ:StopUnconfirmed','Z stop wait failed at Scientifica.stopAndWait: elapsed %.3f s > timeout %.3f s.',toc(started),timeout);
                 end
                 pause(.005);
             end
@@ -313,10 +314,12 @@ classdef Scientifica < dabs.resources.devices.MotorController
                 expired = ages > [1 1.5 11];
                 if any(expired)
                     requests = {'sample','stop','move'};
-                    detail = sprintf(['Z worker response timed out (%s). Pending ages in seconds ' ...
+                    limits=[1 1.5 11];
+                    failures=arrayfun(@(i)sprintf('%s elapsed %.3f s > timeout %.3f s',requests{i},ages(i),limits(i)),find(expired),'UniformOutput',false);
+                    detail = sprintf(['Z response check failed at Scientifica.tick: %s. Pending ages in seconds ' ...
                         '[sample, stop, move]: [%.3f, %.3f, %.3f]. Pending move ID: %d. ' ...
                         'Last reply (%.3f s ago): %s. Prior worker error: %s.'], ...
-                        strjoin(requests(expired),', '),ages(1),ages(2),ages(3),obj.PendingId, ...
+                        strjoin(failures,'; '),ages(1),ages(2),ages(3),obj.PendingId, ...
                         obj.requestAge(obj.LastReplyTime),obj.LastReply,obj.errorMsg);
                     obj.fault(detail);
                     obj.deinit();

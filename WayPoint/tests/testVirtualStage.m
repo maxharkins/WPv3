@@ -8,6 +8,9 @@ function testVirtualStage()
     listeners=[addlistener(stage,'MoveCompleted',@completed), ...
         addlistener(stage,'PositionChanged',@positionChanged)]; %#ok<NASGU>
     assert(all(isnan(stage.Position)) && ~stage.IsReady);
+    assert(contains(stage.failedChecks(),'VirtualStage.assertReady'));
+    assert(contains(stage.failedChecks(),'freshness limit 1.000 s'));
+    assert(contains(stage.failedChecks(),'heartbeat age Inf s > timeout 3.000 s'));
     connectID=stage.connect(); assert(strcmp(stage.ConnectionState,'Connecting'));
     assert(strcmp(stage.connect(),connectID));
     s=VirtualStage.initialState();
@@ -19,6 +22,12 @@ function testVirtualStage()
         'State',s,'SampleAge_s',0,'TransportDelayBound_s',0.01);
     stage.receive(m); assert(stage.IsReady && stage.IsSettled);
     assert(isequal(stage.Position,[10 20]));
+    d=stage.diagnostics();
+    assert(strcmp(d.Axis,'XY') && strcmp(d.Motion,'Idle'));
+    assert(abs(d.PositionAge_s-.01)<1e-9);
+    assert(d.HeartbeatAge_s==0 && d.HeartbeatTimeout_s==3);
+    assert(isstruct(d.Transport) && contains(stage.diagnosticText(),'PositionAge_s'));
+
     stage.setOrigin(); assert(isequal(stage.UserPosition,[0 0]));
     id=stage.moveBy([3 4]); assert(all(isnan(stage.TargetPosition)));
     assert(isequal(sent{end}.Payload.Delta,[3 4]));
@@ -26,6 +35,7 @@ function testVirtualStage()
     accept=struct('Type','Accepted','SessionID','session1','CommandID',id, ...
         'SequenceNumber',2,'State',s,'SampleAge_s',0,'TransportDelayBound_s',0.01);
     stage.receive(accept); assert(stage.IsMoving && ~stage.IsReady);
+    assert(contains(stage.failedChecks(),'motion=Moving (required Idle; state check, no timeout)'));
     stage.retry(id); assert(strcmp(sent{end}.CommandID,id));
     timed=stage.waitForMove(id,0); assert(strcmp(timed.Status,'WaitTimedOut'));
     assert(isempty(stage.getResult(id)));

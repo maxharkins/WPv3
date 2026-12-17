@@ -63,10 +63,10 @@ function Exchange([string]$command) {
     $reply = [Text.StringBuilder]::new()
     while ($reply.Length -lt 96) {
         $remaining = $until - $clock.ElapsedMilliseconds
-        if ($remaining -le 0) { throw "Controller reply timed out for $command" }
+        if ($remaining -le 0) { throw ("Z serial reply check failed at wpZWorker.Exchange ({0}): elapsed {1} ms >= timeout {2} ms" -f $command,($clock.ElapsedMilliseconds-$until+$replyBudgetMs),$replyBudgetMs) }
         $port.ReadTimeout = [int]$remaining
         try { $byte = $port.ReadByte() }
-        catch { throw "Controller read failed for $command : $($_.Exception.Message)" }
+        catch { throw ("Z serial read failed at wpZWorker.Exchange ({0}): elapsed {1} ms, reply timeout {2} ms. {3}" -f $command,($clock.ElapsedMilliseconds-$until+$replyBudgetMs),$replyBudgetMs,$_.Exception.Message) }
         if ($byte -eq 13) { return $reply.ToString().Trim() }
         if ($byte -ne 9 -and ($byte -lt 32 -or $byte -gt 126)) { throw 'Invalid serial reply byte' }
         [void]$reply.Append([char]$byte)
@@ -102,7 +102,7 @@ function StopMotion {
     RequireAcknowledgement 'STOP'
     $until = $clock.ElapsedMilliseconds + 750
     while (Moving) {
-        if ($clock.ElapsedMilliseconds -ge $until) { throw 'Controller did not stop' }
+        if ($clock.ElapsedMilliseconds -ge $until) { throw ("Z stop check failed at wpZWorker.StopMotion: elapsed {0} ms >= timeout 750 ms" -f ($clock.ElapsedMilliseconds-$until+750)) }
         Start-Sleep -Milliseconds 10
     }
     $script:motionPossible = $false
@@ -182,7 +182,7 @@ try {
             }
             if ($null -ne $pending) { Publish 'rejected' $request.id $null 'Z already has an active move'; continue }
             $pending = $request
-            if (Moving) { throw 'Unexpected external movement' }
+            if (Moving) { throw ("Z idle-state check failed at wpZWorker main idle loop: controller busy=true, required false (state check, no timeout)") }
             CheckLimits
             $position = Position
             $z = [int]$request.z
@@ -211,7 +211,7 @@ try {
 
         if ($null -ne $pending -and $clock.ElapsedMilliseconds -ge $nextPoll) {
             $moving = Moving
-            if ($clock.ElapsedMilliseconds -ge $deadline) { throw 'Z move timed out' }
+            if ($clock.ElapsedMilliseconds -ge $deadline) { throw ("Z arrival check failed at wpZWorker main motion loop: elapsed {0} ms >= timeout 10000 ms; moving={1}, target steps={2}, anchor steps={3}" -f ($clock.ElapsedMilliseconds-$deadline+10000),$moving,$pending.z,$anchor[2]) }
             if ($moving) { $atTargetSince = $null }
             else {
                 CheckLimits

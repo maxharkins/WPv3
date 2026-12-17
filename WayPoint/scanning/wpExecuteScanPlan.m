@@ -69,6 +69,18 @@ function run=wpExecuteScanPlan(app,plan,io)
         end
         run.Status='completed';
     catch err
+        % Capture before stop/cleanup can overwrite the evidence.
+        try
+            run.XYDiagnostics=stage.diagnostics();
+            detail=stage.diagnosticText();
+            if ~contains(err.message,'XY diagnostics:')
+                original=err;
+                err=MException(err.identifier,'%s\nXY diagnostics: %s',err.message,detail);
+                err=addCause(err,original);
+            end
+        catch diagnosticError
+            run.XYDiagnosticsError=diagnosticError.message;
+        end
         try
             if isvalid(stage), stage.stop(); stage.service(); end
         catch

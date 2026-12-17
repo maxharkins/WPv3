@@ -44,6 +44,7 @@ classdef VirtualStage < handle
         Cache
         SendFcn
         PumpFcn
+        DiagnosticsFcn
         Clock
         Timer = []
         Commands
@@ -77,11 +78,13 @@ classdef VirtualStage < handle
             p = inputParser;
             addRequired(p, 'sendFcn', @(x) isa(x,'function_handle'));
             addParameter(p,'PumpFcn',@() [],@(x) isa(x,'function_handle'));
+            addParameter(p,'DiagnosticsFcn',@() struct(),@(x) isa(x,'function_handle'));
             addParameter(p,'Clock',[],@(x) isempty(x) || isa(x,'function_handle'));
             addParameter(p,'StartTimer',true,@islogical);
             parse(p,sendFcn,varargin{:});
             obj.SendFcn = sendFcn;
             obj.PumpFcn = p.Results.PumpFcn;
+            obj.DiagnosticsFcn = p.Results.DiagnosticsFcn;
             epoch = tic;
             obj.Clock = p.Results.Clock;
             if isempty(obj.Clock), obj.Clock = @() toc(epoch); end
@@ -133,14 +136,52 @@ classdef VirtualStage < handle
         end
         function setOrigin(obj), obj.enqueue(@() obj.changeOrigin(false)); end
         function resetOrigin(obj), obj.enqueue(@() obj.changeOrigin(true)); end
+        function d = diagnostics(obj)
+            % Cached only: never pump, refresh, or change hardware on failure.
+            d=struct('Axis','XY','Connection',obj.ConnectionState, ...
+                'Motion',obj.MotionState,'Position_um',obj.Position, ...
+                'Target_um',obj.TargetPosition,'Offset_um',obj.Position-obj.TargetPosition, ...
+                'PositionAge_s',obj.PositionAge_ms/1000, ...
+                'PositionStaleTimeout_s',obj.Settings.PositionStaleTimeout_s, ...
+                'HeartbeatAge_s',obj.Clock()-obj.HeartbeatAt, ...
+                'HeartbeatTimeout_s',obj.Settings.HeartbeatTimeout_s, ...
+                'ActiveMoveID',obj.ActiveMoveID,'SessionID',obj.SessionID, ...
+                'Settings',obj.Settings,'LastError',obj.LastError, ...
+                'ActiveFaults',{obj.ActiveFaults});
+            d.Transport=obj.DiagnosticsFcn();
+        end
+        function text = diagnosticText(obj)
+            text=jsonencode(obj.diagnostics(),'ConvertInfAndNaN',false);
+        end
+        function text = failedChecks(obj)
+            checks={};
+            if obj.Clock()-obj.HeartbeatAt>obj.Settings.HeartbeatTimeout_s
+                checks{end+1}=sprintf('heartbeat age %.3f s > timeout %.3f s',obj.Clock()-obj.HeartbeatAt,obj.Settings.HeartbeatTimeout_s);
+            end
+            if obj.IsStale
+                checks{end+1}=sprintf('position age %.3f s > freshness limit %.3f s (Inf means no sample)',obj.PositionAge_ms/1000,obj.Settings.PositionStaleTimeout_s);
+            end
+            if ~strcmp(obj.ConnectionState,'Ready'), checks{end+1}=['connection=' obj.ConnectionState ' (required Ready)']; end
+            if ~strcmp(obj.MotionState,'Idle'), checks{end+1}=['motion=' obj.MotionState ' (required Idle; state check, no timeout)']; end
+            if ~isempty(obj.ActiveMoveID), checks{end+1}=['unresolved move ' obj.ActiveMoveID]; end
+            if ~obj.Cache.PositionValid, checks{end+1}='hardware position invalid'; end
+            if ~isempty(obj.ActiveFaults), checks{end+1}='active hardware fault'; end
+            if ~obj.Cache.SettingsValid, checks{end+1}='settings invalid'; end
+            if ~strcmp(obj.OriginReference,obj.CoordinateReferenceID) || isempty(obj.CoordinateReferenceID), checks{end+1}='coordinate reference unacknowledged'; end
+            if obj.DisconnectPending, checks{end+1}='disconnect pending'; end
+            text=['XY readiness check failed at VirtualStage.assertReady: ' strjoin(checks,'; ')];
+            if isfield(obj.LastError,'Message') && ~isempty(obj.LastError.Message)
+                text=[text '. Last failure: ' obj.LastError.Message];
+            end
+        end
         function assertReady(obj)
             if ~obj.IsReady
                 error('VirtualStage:NotReady', ...
-                    ['Stage inhibited: connection=%s, motion=%s, valid=%d, stale=%d, origin=%d, faults=%d, ' ...
-                    'settingsValid=%d, activeMove=%d, disconnectPending=%d.'], ...
-                    obj.ConnectionState,obj.MotionState,obj.PositionValid,obj.IsStale, ...
+                    ['%s\nStage inhibited: connection=%s, motion=%s, valid=%d, stale=%d, origin=%d, faults=%d, ' ...
+                    'settingsValid=%d, activeMove=%d, disconnectPending=%d.\nXY diagnostics: %s'], ...
+                    obj.failedChecks(),obj.ConnectionState,obj.MotionState,obj.PositionValid,obj.IsStale, ...
                     strcmp(obj.OriginReference,obj.CoordinateReferenceID),~isempty(obj.ActiveFaults), ...
-                    obj.Cache.SettingsValid,~isempty(obj.ActiveMoveID),obj.DisconnectPending);
+                    obj.Cache.SettingsValid,~isempty(obj.ActiveMoveID),obj.DisconnectPending,obj.diagnosticText());
             end
         end
         function result = getResult(obj,id)
