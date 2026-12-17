@@ -1,0 +1,83 @@
+function testScanStreaming()
+% Real stream scheduler with bounded fake DAQ buffers, multiple devices and pause.
+    root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
+    events={}; tasks={}; dispatches=[]; pauseRequested=false; pauseInjected=false;
+    r=resource(0); x=resource(1); b=resource(2);
+    beam=struct('setPowerFraction',@(value)note(sprintf('beam:%g',value)));
+    lease=WPScanAOLease({r,x,b},{[],[],[]},beam);
+    guard=onCleanup(@()lease.close());
+    stream=WPScanStream(lease); stream.TaskFactory=@factory; stream.BufferSamples=8; stream.ChunkSamples=3;
+    waves={wave(10,false),wave(13,false),wave(8,false)};
+    result=stream.run(waves,@service,@dispatch);
+    assert(~result.Paused && result.Generated==31 && isequal(dispatches,[2 3]));
+    assert(numel(tasks)==2 && all(cellfun(@(t)t.ChannelCreates==1,tasks)));
+    assert(tasks{1}.WriteWhileRunning>0 && tasks{2}.WriteWhileRunning>0);
+    assert(tasks{1}.Starts==1 && tasks{2}.Starts==1);
+    assert(isequal(tasks{1}.Data,[waves{1}.Beam_V;waves{2}.Beam_V;waves{3}.Beam_V;.7]));
+    expected=[];
+    for k=1:3, w=waves{k}; expected=[expected;w.XY_V;w.XY_V(end,:)]; end
+    assert(isequal(tasks{2}.Data,expected));
+    assert(tasks{2}.Generated==31 && tasks{1}.Generated==32);
+    assert(~any(endsWith(events,':clear')) && ~any(strcmp(events,'reserve')));
+    assert(all(result.DispatchLead_s(2:end)>0));
+    dispatches=[];
+    stream.run({wave(7,false),wave(9,false)},@service,@dispatch);
+    assert(numel(tasks)==2 && tasks{1}.Starts==2 && tasks{1}.ChannelCreates==1);
+    assert(~any(endsWith(events,':clear')));
+    % Pause restores OFF without clearing tasks, then resume only remaining samples.
+    pauseRequested=true; dispatches=[];
+    paused=stream.run(waves,@service,@dispatch);
+    assert(paused.Paused && paused.Generated>0 && paused.Generated<10 && ~any(endsWith(events,':clear')));
+    [remaining,indices]=wpRemainingStreamWaves(waves,paused.Generated);
+    assert(isequal(indices,[1 2 3]));
+    assert(isequal(remaining{1}.Beam_V(end-(10-paused.Generated)+1:end),waves{1}.Beam_V(paused.Generated+1:end)));
+    pauseRequested=false;
+    stream.run(remaining,@service,@dispatch);
+    assert(numel(tasks)==2 && ~any(endsWith(events,':clear')));
+    clear guard;
+    assert(sum(endsWith(events,':clear'))==2 && strcmp(events{end},'beam:0'));
+    % Combined device uses one retained three-channel task.
+    events={}; tasks={}; dispatches=[];
+    lease=WPScanAOLease({r,x,b},{[],[],[]},beam); guard=onCleanup(@()lease.close());
+    stream=WPScanStream(lease); stream.TaskFactory=@factory; stream.BufferSamples=8; stream.ChunkSamples=3;
+    stream.run({wave(12,true),wave(6,true)},@service,@dispatch);
+    assert(numel(tasks)==1 && size(tasks{1}.Data,2)==3 && tasks{1}.Generated==18);
+    clear guard;
+    % Cancellation aborts both devices and blanks only through owning cleanup.
+    events={}; tasks={};
+    lease=WPScanAOLease({r,x,b},{[],[],[]},beam); guard=onCleanup(@()lease.close());
+    stream=WPScanStream(lease); stream.TaskFactory=@factory; stream.BufferSamples=8; stream.ChunkSamples=3;
+    caught=false;
+    try, stream.run(waves,@cancelDuringOutput,@dispatch);
+    catch err, assert(strcmp(err.identifier,'WPStage:Cancelled')); caught=true; end
+    assert(caught); clear guard;
+    assert(sum(endsWith(events,':clear'))==2 && sum(endsWith(events,':abort'))==2 && strcmp(events{end},'beam:0'));
+    fprintf('PASS: streaming uploads during output, shared clock, task reuse, OFF endpoints and pause/resume\n');
+    function task=factory(name)
+        task=StreamPlaybackTestTask(name,@note); tasks{end+1}=task;
+        if numel(tasks)==2, tasks{1}.Peer=tasks{2}; end
+    end
+    function dispatch(index)
+        assert(tasks{1}.Running); dispatches(end+1)=index;
+    end
+    function service()
+        if pauseRequested && ~pauseInjected && ~isempty(tasks) && tasks{1}.Running && tasks{1}.Generated>=4
+            pauseInjected=true; error('WPScan:Paused','test pause');
+        end
+    end
+    function cancelDuringOutput()
+        if ~isempty(tasks) && tasks{1}.Running, error('WPStage:Cancelled','test cancellation'); end
+    end
+    function note(event), events{end+1}=event; end
+    function value=resource(channel)
+        value=struct('channelID',channel,'isUser',@(~)true,'registerUser',@(~,~)[], ...
+            'unreserve',@(~)note('unreserve'),'reserve',@(~)note('reserve'));
+    end
+end
+function w=wave(n,same)
+    m=n-double(~same); mask=[false;true(n-2,1);false]; beam=.7+double(mask);
+    w=struct('N_beam',n,'N_total',m,'Beam_V',beam,'XY_V',[(1:m)' zeros(m,1)], ...
+        'LaserOn',mask,'Fs_Hz',1000,'XYDevice','XY','BeamDevice','Beam', ...
+        'SampleClockSource','/Beam/ao/SampleClock','duration_s',n/1000);
+    if same, w.BeamDevice='XY'; w.SampleClockSource='/XY/ao/SampleClock'; end
+end

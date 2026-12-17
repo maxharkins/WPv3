@@ -27,10 +27,23 @@ function io=wpScanImageIO(app,settings,preparing,openLoop)
         return;
     end
     lease=WPScanAOLease({x.hAOControl,y.hAOControl,beam.hAOControl},{x,y,beam},beam);
-    z=wpGetZController(app);
+    z=wpGetZController(app); stream=WPScanStream(lease);
     io=struct('ReadZ',@()z.read(@serviceStage),'MoveZ',@moveZ, ...
         'AwaitZ',@(token,service)z.await(token,service),'StopZ',@()z.stop(), ...
-        'Play',@play,'PlayPrepared',@playPrepared,'Close',@closeIO,'Blank',@blank);
+        'Play',@play,'PlayPrepared',@playPrepared,'Close',@closeIO,'Blank',@blank, ...
+        'StreamPrepared',@streamPrepared,'ReadFeedback',@feedback);
+    function result=streamPrepared(waves,service,dispatch)
+        request=z.ActiveToken; control=app.Stage.ControlGeneration;
+        result=stream.run(waves,@poll,dispatch);
+        function poll()
+            service(); wpCheckExposureFaults(app,z,request,control,true);
+        end
+    end
+    function value=feedback()
+        state=z.healthy();
+        value=struct('XY_um',app.Stage.Position,'Z_um',z.readCached(), ...
+            'ZPositionAge_s',state.PositionAge_s);
+    end
     function closeIO()
         lease.close();
     end

@@ -23,7 +23,7 @@ function testMicroscopeSettings()
     dropdown.ValueChangedFcn(dropdown,[]);
     assert(strcmp(app.Config.Scanning.StartZStack,'Superficial'));
     motion=findall(panel,'Tag','WPOpenLoopMotion');
-    assert(~motion.Value);
+    assert(motion.Value);
     motion.Value=true; motion.ValueChangedFcn(motion,[]);
     assert(app.Config.Scanning.OpenLoopMotion);
     blank=findall(panel,'Tag','WPBlankBeamInLargeJumps');

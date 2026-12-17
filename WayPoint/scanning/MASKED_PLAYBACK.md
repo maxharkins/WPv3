@@ -9,7 +9,9 @@ The existing UI is wired through `WPStageController`: **Slice** calls
 `wpPrepareScanPlan` and stores `app.hScanPlan`; **Start** calls
 `startScanMapping`, validates that saved plan against the selected object and
 settings, then calls `wpExecuteScanPlan` -> `wpScanImageIO` ->
-`wpPlayMaskedPath`. No separate waveform import or playback command is needed.
+`wpExecuteHybridScanPlan`/`WPScanStream` by default. `wpPlayMaskedPath` prepares
+voltage buffers and also supports the optional fully verified per-layer mode.
+No separate waveform import or playback command is needed.
 
 `wpSampleMaskedPath` generates one midpoint sample grid for XY and the beam.
 The mask remains binary. Sample intervals touching a dark connector are
@@ -36,15 +38,17 @@ successful task configuration alone cannot prove a cable is connected.
 There is no software-timed beam fallback. Coerced output rates are rejected
 so the sampling speed and lead compensation cannot silently change.
 
-XY and Z dispatch asynchronously together. Both arrivals are verified before
+In fully verified per-layer mode, XY and Z dispatch asynchronously together.
+Both arrivals are verified before
 large plotting/buffer operations. `BeforeOutput` rechecks fresh XY/Z target
 readback after upload, before either AO task starts. Finite output is not
 interrupted solely because a MATLAB callback sees an old sample; cancellation,
 known controller faults, unexpected motion and actual connection loss still
 stop output. See `movement/zfast/README.md` for the Z interface.
 
-Uploads use matching chunks (default 262144 samples) into full finite host
-buffers, entirely before playback. This is not bounded-memory streaming;
+The legacy per-layer playback API uploads matching chunks (default 262144
+samples) into full finite host
+buffers, entirely before playback. That API is not bounded-memory streaming;
 the complete layer must fit in memory. Buffer chunks do not restart tasks or
 change beam state. Cleanup stops tasks, restores AO ownership and blanks the
 beam on completion, cancellation or errors.
@@ -76,13 +80,51 @@ Start validates the settings, calibration snapshot, hardware channels and
 beam timing, then uses those buffers without resampling or recalibration.
 Changing these inputs requires Slice again.
 
-One AO lease spans the scan. Consecutive layers with the same waveform ID
-restart the existing finite tasks without recreating tasks or re-uploading
-the buffer. A different waveform replaces the tasks and uploads its already
-prepared voltages in chunks. All buffers end at calibrated beam OFF; cleanup
-restores ScanImage AO ownership. NI task setup and the first upload still
-happen at Start, not during Slice, so slicing does not reserve hardware or
-change outputs. Per-layer plotting was removed from the exposure loop.
+One AO lease spans the scan. The default **Stream small Z steps asynchronously**
+mode groups consecutive layers in each tile when their planned Z difference is
+no greater than the object's Z spacing plus max(0.1 um, 5% of spacing).
+Mesh spacing is the physical slice Z resolution; template spacing is the
+configured scan Z spacing. The
+hardware sample clock runs across those layer buffers without restarting tasks.
+A bounded host buffer is refilled while output is running; regeneration is
+disabled so an old layer cannot repeat when the producer falls behind. Different
+waveform IDs share the same retained tasks and channels.
+
+Each group has one finite hardware sample count spanning ALL its layers (not
+one finite task per layer). This stops the group exactly at calibrated beam OFF
+without relying on MATLAB to stop an indefinitely running task on time. On split
+beam/XY devices, XY is padded to match each prepared beam buffer and one final
+beam OFF clock edge latches the group's last XY sample. Task objects are retained
+across groups and tiles; sample count and buffers are reconfigured only while
+beam OFF at those boundaries. They are cleared at scan termination or fault.
+
+The first layer of each tile, larger Z gaps, and resumed output are positioned
+with the beam OFF. XY waits for its specific worker command's Verified result,
+without repeating a settling wait after that result. Z also finishes before the
+boundary starts output. Small subsequent Z steps are dispatched when their next
+buffer is queued and the preceding layer is playing; they do NOT wait for arrival
+and may expose during the small movement. Only one layer of Z command lookahead
+is scheduled. NI upload lookahead may be longer. Software Z dispatch is not a
+hardware-synchronized trigger; lead times are retained in `run.Streams`.
+
+XY feedback and cached Z readback/age are sampled during output into
+`run.Feedback`; the Z worker also publishes position telemetry during travel.
+These reads do not become arrival/freshness gates for small layer transitions.
+Communication faults, changed coordinate references, cancellation and DAQ
+underflow remain terminal. No automatic motion replay occurs on reconnect.
+
+Pause stops output, restores calibrated OFF and retains task objects. Resume
+positions the current layer with the beam OFF, then continues from its generated
+sample offset rather than replaying a whole exposed layer. A short calibrated
+OFF hold precedes the remaining samples to reposition the galvos.
+
+Disable the streaming option for the previous fully verified, per-layer execution
+path. It also retains task objects when switching waveform IDs, reconfiguring
+and uploading the finite buffer while beam OFF. Native imaging mosaics always wait for their XY tile transfer before their
+ScanImage GRAB; this ablation option does not remove that gate.
+
+Hardware-free regressions: `testScanStreaming`, `testHybridScanPlan`,
+`testMaskedPlayback`, `testAsyncZController`, and `testStageIntegration`.
 
 Build the native sampler with the existing `native/visitorder2d` CMake project,
 target `wpMaskedWaveformNative`. Its binary goes in `scanning/private`.

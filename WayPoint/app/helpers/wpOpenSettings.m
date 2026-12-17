@@ -10,7 +10,7 @@ function wpOpenSettings(app)
     if ~isfield(app.Config.Scanning,'JumpThreshold_um')
         app.Config.Scanning.JumpThreshold_um=5;
     end
-    if ~isfield(app.Config.Scanning,'OpenLoopMotion'), app.Config.Scanning.OpenLoopMotion=false; end
+    if ~isfield(app.Config.Scanning,'OpenLoopMotion'), app.Config.Scanning.OpenLoopMotion=true; end
     panel=uifigure('Name','WP Settings','Position',[200 200 560 440], ...
         'Resize','off');
     setappdata(app.UIFigure,'WPSettingsPanel',panel);
@@ -51,11 +51,11 @@ function wpOpenSettings(app)
         'Value',app.Config.Scanning.JumpThreshold_um, ...
         'Tag','WPJumpThresholdDistance','ValueChangedFcn',@thresholdChanged);
     threshold.Tooltip='Connectors strictly longer than this distance in µm are large jumps.';
-    uilabel(g,'Text','Scan/mosaic XY and Z');
-    mode=uicheckbox(g,'Text','Open loop (do not wait for arrival)', ...
+    uilabel(g,'Text','Ablation layer transitions');
+    mode=uicheckbox(g,'Text','Stream small Z steps asynchronously', ...
         'Tag','WPOpenLoopMotion','Value',app.Config.Scanning.OpenLoopMotion, ...
         'ValueChangedFcn',@motionChanged);
-    mode.Tooltip='During acquisition, trust commanded XY/Z targets without UI arrival/freshness checks. Exposure may begin during motion. Manual operation stays closed loop.';
+    mode.Tooltip='Default on: stream small within-tile Z steps without arrival waits. Tile changes and larger Z moves stay beam-off until positioning completes.';
     function motionChanged(source,~)
         app.Config.Scanning.OpenLoopMotion=source.Value;
     end

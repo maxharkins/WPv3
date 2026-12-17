@@ -9,6 +9,7 @@ $info.RedirectStandardOutput = $true
 $info.RedirectStandardError = $true
 $process = [Diagnostics.Process]::Start($info)
 $stderr = $process.StandardError.ReadToEndAsync()
+$script:MovingSamples=0
 
 function Expect([string]$state, [int]$id) {
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
@@ -19,6 +20,7 @@ function Expect([string]$state, [int]$id) {
     $line = $read.Result
     if (-not $line) { throw "Worker exited awaiting $state. $($stderr.Result)" }
     $message = $line | ConvertFrom-Json
+    if ($message.state -eq 'telemetry' -and $message.moving) { $script:MovingSamples++ }
     } while ($message.state -eq 'telemetry' -and $state -ne 'telemetry')
     if ($message.state -cne $state -or $message.id -ne $id) { throw "Expected $state/$id, got $line" }
     return $message
@@ -50,6 +52,7 @@ try {
     if ($complete.position[2] -ne 100 -or $complete.ms-$dispatched.ms -lt 85) {
         throw 'Move completed during pre-motion idle or returned the wrong target'
     }
+    if ($script:MovingSamples -eq 0) { throw 'No live position telemetry was published during Z travel' }
     Send @{op='move';id=2;z=100}
     $null = Expect 'dispatched' 2
     $null = Expect 'complete' 2
@@ -67,7 +70,7 @@ try {
     $null = Expect 'stopped' 13
     $null = Expect 'stopped' 12
     $null = Expect 'stopAck' 0
-    Send @{op='move';id=3;z=601}
+    Send @{op='move';id=3;z=1001}
     $null = Expect 'rejected' 3
     Send @{op='move';id=4;z=0}
     $null = Expect 'dispatched' 4

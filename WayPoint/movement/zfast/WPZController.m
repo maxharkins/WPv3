@@ -23,6 +23,9 @@ classdef WPZController < handle
             obj.Motor.requirePosition(obj.MaxAge_s,service);
             obj.healthy(); z=obj.sampleZ();
         end
+        function value=readCached(obj)
+            obj.healthy(); value=obj.sampleZ();
+        end
         function token=begin(obj,target,service,queryBefore,assumed)
             if nargin<3, service=@()[]; end
             if nargin<4, queryBefore=true; end

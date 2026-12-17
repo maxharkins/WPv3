@@ -17,6 +17,10 @@ function run=wpExecuteScanPlan(app,plan,io)
             'ScanImage hardware, objective calibration or beam timing changed. Slice again.');
         io=wpScanImageIO(app,plan.Execution.ScanSettings,false,openLoop);
     end
+    if openLoop && ~mosaic && isfield(io,'StreamPrepared')
+        run=wpExecuteHybridScanPlan(app,plan,io);
+        return;
+    end
     io.Blank();
     setappdata(app.UIFigure,'WPScanRunning',true);
     setappdata(app.UIFigure,'WPScanMotionPaused',false);

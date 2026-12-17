@@ -52,6 +52,11 @@ function testMaskedPlayback()
     wpPlayMaskedPath(invalid{:},Prepared=prepared,Lease=lease,WaveformID=1,TaskFactory=@factory);
     assert(numel(tasks)==2 && sum(endsWith(events,':write'))==writesBefore);
     assert(sum(endsWith(events,':start'))==4 && ~any(strcmp(events,'reserve')));
+    % Different waveforms reconfigure/re-upload the same task objects.
+    different=prepared; different.Beam_V(2)=.9;
+    wpPlayMaskedPath(invalid{:},Prepared=different,Lease=lease,WaveformID=2,TaskFactory=@factory);
+    assert(numel(tasks)==2 && ~any(endsWith(events,':clear')));
+    assert(isequal(tasks{1}.Data,different.Beam_V));
     lease.close();
     assert(sum(strcmp(events,'reserve'))==3);
     % Same-device wiring uses a single three-channel task.

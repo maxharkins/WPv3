@@ -82,3 +82,17 @@ testStageUI;           % actual App Designer archive and runtime controls
 testStageUI(48231);    % actual Slice/native planner, TCP, Z sequencing, callback disposal
 testPrepareScanPlan;   % extrusion metadata propagation without hardware
 ```
+
+## Default hybrid ablation streaming
+
+The settings option **Stream small Z steps asynchronously** defaults on. Small
+within-tile Z transitions append prepared buffers to one shared-clock output
+segment and dispatch Z without waiting for arrival. Tile changes and larger Z
+gaps stop at beam OFF and await positioning. XY transfer waits use the specific
+verified worker result, without an additional settling cycle caused by feedback
+jitter. The same NI task objects survive across tile boundaries. See
+[streaming details](../../scanning/MASKED_PLAYBACK.md).
+
+The fully verified per-layer path remains available by disabling this option.
+Native imaging mosaics use ScanImage's acquisition settings and retain verified
+XY positioning before each GRAB.

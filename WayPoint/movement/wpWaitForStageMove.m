@@ -1,5 +1,6 @@
-function result=wpWaitForStageMove(app,id)
+function result=wpWaitForStageMove(app,id,requireCurrentSettling)
 % Acquisition waits for this command's verified outcome, servicing the UI/lease.
+    if nargin<3, requireCurrentSettling=true; end
     stage=wpRequireStage(app);
     timeout=stage.Settings.MoveTimeout_s+stage.Settings.StopTimeout_s+2;
     started=tic; stopStarted=[];
@@ -38,6 +39,7 @@ function result=wpWaitForStageMove(app,id)
     if ~isfield(result,'CompletionQuality') || ~strcmp(result.CompletionQuality,'Verified')
         error('WPStage:UnverifiedMove','XY completion-quality check failed at wpWaitForStageMove: required Verified (state check, no timeout).');
     end
+    if ~requireCurrentSettling, return; end % The command result already includes worker-verified settling.
     wpWaitForStageReady(app);
     if ~stage.IsSettled, error('WPStage:NotSettled','XY settling check failed at wpWaitForStageMove: IsSettled=0, required 1; motion=%s (state check, no timeout).',stage.MotionState); end
 end

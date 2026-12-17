@@ -11,6 +11,8 @@ function testAsyncZController()
     assert(isequal(move.Token,z.ActiveToken) && isnan(move.zAfter));
     motor.complete();
     assert(z.await(move.Token)==4);
+    cachedQueries=size(motor.QueryMasks,1);
+    assert(z.readCached()==4 && size(motor.QueryMasks,1)==cachedQueries);
     before=motor.SubmittedID; queries=size(motor.QueryMasks,1);
     idle=moveZaxis_fast(struct('hMotors',motor),4,'Type','absolute', ...
         'Blocking',false,'Controller',z);

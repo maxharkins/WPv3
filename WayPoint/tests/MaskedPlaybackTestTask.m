@@ -30,6 +30,9 @@ classdef MaskedPlaybackTestTask < handle
                 otherwise, error('Test:Property','Unexpected property %s',name);
             end
         end
+        function set(obj,name,value)
+            if strcmp(name,'writeRelativeTo') && strcmp(value,'DAQmx_Val_FirstSample'), obj.Data=[]; end
+        end
         function cfgOutputBuffer(obj,n), obj.BufferSize=n; end
         function control(obj,op)
             obj.event(op);

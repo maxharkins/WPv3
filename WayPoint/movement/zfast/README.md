@@ -117,14 +117,19 @@ active during prerequisite reads and optional blocking waits. The acquisition se
 
 ### Acquisition open loop
 
-Settings → Scan/mosaic XY and Z → Open loop defaults off. With it enabled,
-`moveZaxis_fast` dispatches absolute targets with `Blocking=false`,
-`QueryBefore=false`, `QueryAfter=false` and `AssumePosition=true`. The scan reads
-Z once at startup for the travel guard, then uses commanded layer Z for that
-guard. It does not await arrival, require fresh feedback, or reject reported
-motion during exposure. The adapter temporarily enables query-free dispatch;
-normal/manual calls never inherit this mode. Worker queries, limits, settling
-and motion deadlines remain active independently of the UI.
+Settings > Ablation layer transitions > **Stream small Z steps asynchronously**
+defaults on. Small within-tile Z steps dispatch absolute targets with
+`Blocking=false`, `QueryBefore=false`, `QueryAfter=false` and
+`AssumePosition=true`. Readback is monitored during buffered output, without
+arrival/freshness waits between these layers. The independent worker continues
+its motion, limits, deadlines and position telemetry during travel.
+
+Tile changes, larger Z gaps and resume are beam-off boundaries. The coordinator
+reads Z for the travel guard, dispatches XY/Z together where applicable, waits
+for the matching verified XY result and Z arrival, then starts the next output
+segment. It retains NI tasks across these boundaries. Disable streaming for
+fully verified per-layer execution. Native imaging mosaics always wait for XY
+positioning before their ScanImage GRAB. Manual moves stay closed loop.
 
 The fast helper again honors optional queries, uses cached positions when queries
 are disabled, suppresses unchanged idle targets, and supports raw axes-frame
@@ -139,7 +144,7 @@ response watchdog allows the bounded queue's cumulative motion budget; each
 worker move still has its own 10-second deadline. Exposure can precede motion
 completion and recorded target coordinates are commanded, not verified positions.
 
-Pause is honored at the existing playback boundary. Before manual control in
-open-loop mode, outstanding motion is stopped and queued moves are cleared.
-Resume reads Z once for the travel guard and reissues the interrupted XY/Z
-absolute targets. Acquisition cleanup stops remaining acquisition motion.
+Pause stops streaming, blanks the beam and stops outstanding Z motion. NI task
+objects are retained. Resume positions the interrupted layer with the beam OFF,
+then continues its remaining samples instead of replaying the exposed prefix.
+Acquisition cleanup stops remaining motion and clears the tasks.

@@ -6,6 +6,9 @@ function run=wpExecuteMosaicPlan(app,plan,io)
     if isfield(app.Config,'Scanning') && isfield(app.Config.Scanning,'OpenLoopMotion')
         plan.Execution.Scanning.OpenLoopMotion=app.Config.Scanning.OpenLoopMotion;
     end
+    if isfield(plan,'Imaging') && isfield(plan.Imaging,'NativeScanImage') && plan.Imaging.NativeScanImage
+        plan.Execution.Scanning.OpenLoopMotion=false; % Native GRABs always start after the XY transfer.
+    end
     if nargin<3
         openLoop=isfield(plan.Execution.Scanning,'OpenLoopMotion') && plan.Execution.Scanning.OpenLoopMotion;
         io=wpMosaicScanImageIO(app,openLoop,plan);

@@ -17,7 +17,7 @@ function run=wpExecuteMosaicTiles(app,plan,io)
             else
                 wpWaitForStageReady(app);
                 id=stage.moveTo(target,frame.ControlGeneration);
-                run.XYResults{end+1}=wpWaitForStageMove(app,id);
+                run.XYResults{end+1}=wpWaitForStageMove(app,id,false);
             end
             beforeCapture();
             io.Capture(t,@service,@beforeCapture);

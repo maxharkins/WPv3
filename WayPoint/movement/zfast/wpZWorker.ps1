@@ -220,13 +220,24 @@ try {
             $deadline = $clock.ElapsedMilliseconds + 10000
             $atTargetSince = $null
             $nextPoll = 0
+            $nextMovingSample = 0
             Publish 'dispatched' $request.id $position '' $request.receivedMs
         }
 
         if ($null -ne $pending -and $clock.ElapsedMilliseconds -ge $nextPoll) {
             $moving = Moving
             if ($clock.ElapsedMilliseconds -ge $deadline) { throw ("Z arrival check failed at wpZWorker main motion loop: elapsed {0} ms >= timeout 10000 ms; moving={1}, target steps={2}, anchor steps={3}" -f ($clock.ElapsedMilliseconds-$deadline+10000),$moving,$pending.z,$anchor[2]) }
-            if ($moving) { $atTargetSince = $null }
+            if ($moving) {
+                $atTargetSince = $null
+                # Read actual Z in the worker while MATLAB is streaming AO;
+                # these snapshots never authorize or delay a layer transition.
+                if ($clock.ElapsedMilliseconds -ge $nextMovingSample) {
+                    $position = Position
+                    if ($position[0] -ne $anchor[0] -or $position[1] -ne $anchor[1]) { throw 'Unexpected controller XY movement' }
+                    Publish 'telemetry' 0 $position
+                    $nextMovingSample = $clock.ElapsedMilliseconds + 50
+                }
+            }
             else {
                 CheckLimits
                 $position = Position

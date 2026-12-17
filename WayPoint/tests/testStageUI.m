@@ -5,6 +5,7 @@ function testStageUI(port)
     assignin('base','hSI',hSI); assignin('base','hSICtl',hSICtl);
     app=WP(); cleanup=onCleanup(@()delete(app));
     app.UIFigure.Visible='off';
+    assert(app.Config.Scanning.OpenLoopMotion);
     assert(~isempty(app.DrawMosaicButton.ButtonPushedFcn) && ~isempty(app.GrabMosaicButton.ButtonPushedFcn));
     assert(~isempty(app.ShowMosaicCheckBox.ValueChangedFcn));
     % Saved planes use calibrated spatial footprints and depth visibility.

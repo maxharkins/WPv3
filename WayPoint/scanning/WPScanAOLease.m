@@ -6,6 +6,7 @@ classdef WPScanAOLease < handle
         Users
         Beam
         Released = false(1,3)
+        TaskSignature = []
         WaveformID = 0
         Completed = false
     end
@@ -42,6 +43,15 @@ classdef WPScanAOLease < handle
                 end
             end
             obj.Tasks={};
+        end
+        function suspend(obj)
+            % Release hardware reservations without deleting the retained tasks.
+            for k=1:numel(obj.Tasks), obj.Tasks{k}.abort(); end
+            for k=numel(obj.Tasks):-1:1, obj.Tasks{k}.control('DAQmx_Val_Task_Unreserve'); end
+            for k=1:numel(obj.Resources)
+                if obj.Released(k), obj.Resources{k}.reserve(obj.Users{k}); obj.Released(k)=false; end
+            end
+            obj.Beam.setPowerFraction(0);
         end
         function close(obj)
             obj.resetTasks();

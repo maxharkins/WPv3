@@ -76,16 +76,26 @@ function stats=wpPlayMaskedPath(hX,hY,beam,xy,laserOn,spacing,period,power,model
         master=ownership.Tasks{1};
         if ~sameDevice, slave=ownership.Tasks{2}; end
     else
-        ownership.resetTasks();
-        master=options.TaskFactory(sprintf('WP_MaskedBeam_%d',randi(1e9)));
-        ownership.Tasks{end+1}=master;
-        if sameDevice
-            master.createAOVoltageChan(beamDevice,[resources{1}.channelID resources{2}.channelID resources{3}.channelID]);
-            masterData=[voltsXY clockBeam];
+        signature={xyDevice,beamDevice,[resources{1}.channelID resources{2}.channelID resources{3}.channelID]};
+        if isempty(ownership.Tasks)
+            master=options.TaskFactory(sprintf('WP_MaskedBeam_%d',randi(1e9)));
+            ownership.Tasks{end+1}=master;
+            if sameDevice
+                master.createAOVoltageChan(beamDevice,signature{3});
+            else
+                master.createAOVoltageChan(beamDevice,resources{3}.channelID);
+                slave=options.TaskFactory(sprintf('WP_MaskedXY_%d',randi(1e9)));
+                ownership.Tasks{end+1}=slave;
+                slave.createAOVoltageChan(xyDevice,signature{3}(1:2));
+            end
+            ownership.TaskSignature=signature;
         else
-            master.createAOVoltageChan(beamDevice,resources{3}.channelID);
-            masterData=clockBeam;
+            assert(isequal(ownership.TaskSignature,signature),'WPScan:DAQ','Cannot change devices/channels within one AO lease.');
+            master=ownership.Tasks{1};
+            if ~sameDevice, slave=ownership.Tasks{2}; end
+            for k=numel(ownership.Tasks):-1:1, ownership.Tasks{k}.control('DAQmx_Val_Task_Unreserve'); end
         end
+        if sameDevice, masterData=[voltsXY clockBeam]; else, masterData=clockBeam; end
         N=stats.N_total; Fs=stats.Fs_Hz;
         master.cfgSampClkTiming(Fs,'DAQmx_Val_FiniteSamps',stats.N_beam);
         actualFs=get(master,'sampClkRate');
@@ -93,19 +103,23 @@ function stats=wpPlayMaskedPath(hX,hY,beam,xy,laserOn,spacing,period,power,model
             'DAQ coerced %g Hz to %g Hz. Choose a supported sample rate.',Fs,actualFs);
         master.cfgOutputBuffer(stats.N_beam);
         if ~sameDevice
-            slave=options.TaskFactory(sprintf('WP_MaskedXY_%d',randi(1e9)));
-            ownership.Tasks{end+1}=slave;
-            slave.createAOVoltageChan(xyDevice,[resources{1}.channelID resources{2}.channelID]);
             slave.cfgSampClkTiming(Fs,'DAQmx_Val_FiniteSamps',N,stats.SampleClockSource);
             slave.cfgOutputBuffer(N);
         end
         % Resolve/commit both tasks before allowing any AO task to start.
-        for k=1:numel(ownership.Tasks), ownership.Tasks{k}.control('DAQmx_Val_Task_Commit'); end
+        for k=1:numel(ownership.Tasks)
+            ownership.Tasks{k}.set('writeRelativeTo','DAQmx_Val_FirstSample');
+            ownership.Tasks{k}.set('writeOffset',0);
+            ownership.Tasks{k}.control('DAQmx_Val_Task_Commit');
+        end
         for first=1:options.UploadChunkSamples:stats.N_beam
             last=min(stats.N_beam,first+options.UploadChunkSamples-1);
             master.writeAnalogData(masterData(first:last,:),0,false);
             if ~sameDevice && first<=N
                 slave.writeAnalogData(voltsXY(first:min(last,N),:),0,false);
+            end
+            if first==1
+                for k=1:numel(ownership.Tasks), ownership.Tasks{k}.set('writeRelativeTo','DAQmx_Val_CurrWritePos'); end
             end
             drawnow; service();
         end
