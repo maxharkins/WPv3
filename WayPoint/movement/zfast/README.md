@@ -118,7 +118,7 @@ active during prerequisite reads and optional blocking waits. The acquisition se
 ### Acquisition open loop
 
 Settings > Ablation layer transitions > **Stream small Z steps asynchronously**
-defaults on. Small within-tile Z steps dispatch absolute targets with
+defaults off. When enabled, small within-tile Z steps dispatch absolute targets with
 `Blocking=false`, `QueryBefore=false`, `QueryAfter=false` and
 `AssumePosition=true`. Readback is monitored during buffered output, without
 arrival/freshness waits between these layers. The independent worker continues

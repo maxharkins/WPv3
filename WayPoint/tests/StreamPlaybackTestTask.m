@@ -17,6 +17,11 @@ classdef StreamPlaybackTestTask < handle
         Starts=0
         ChannelCreates=0
         WriteWhileRunning=0
+        ReturnZero=false
+        ShortWrite=false
+        taskName=''
+        taskID=[]
+        FailClear=false
     end
     methods
         function obj=StreamPlaybackTestTask(name,notify), obj.Name=name; obj.Notify=notify; end
@@ -41,6 +46,8 @@ classdef StreamPlaybackTestTask < handle
             switch name
                 case 'sampClkRate', value=obj.Rate;
                 case 'writeSpaceAvail', value=obj.BufferSize-(obj.Written-obj.Generated);
+                case 'writeCurrWritePos', value=obj.Written;
+                case 'bufOutputBufSize', value=obj.BufferSize;
                 case 'writeTotalSampPerChanGenerated'
                     if obj.Running && isempty(obj.Clock)
                         obj.Generated=min([obj.Count,obj.Written,obj.Generated+obj.Step]);
@@ -53,10 +60,12 @@ classdef StreamPlaybackTestTask < handle
         function count=writeAnalogData(obj,data,timeout,autoStart)
             assert(timeout==0 && ~autoStart);
             count=size(data,1);
+            if obj.ShortWrite, count=max(0,count-1); data=data(1:count,:); end
             assert(count<=obj.BufferSize-(obj.Written-obj.Generated),'Test:Overflow','Buffer overflow');
             obj.Data=[obj.Data;data]; obj.Written=obj.Written+count;
             if obj.Running, obj.WriteWhileRunning=obj.WriteWhileRunning+1; end
             obj.Notify([obj.Name ':write']);
+            if obj.ReturnZero, count=0; end
         end
         function start(obj)
             assert(obj.Written>=2 && strcmp(obj.Regen,'DAQmx_Val_DoNotAllowRegen'));
@@ -65,7 +74,10 @@ classdef StreamPlaybackTestTask < handle
         function done=isTaskDone(obj), done=obj.Generated>=obj.Count; end
         function stop(obj), obj.Running=false; obj.Notify([obj.Name ':stop']); end
         function abort(obj), obj.Running=false; obj.Notify([obj.Name ':abort']); end
-        function clear(obj), obj.Notify([obj.Name ':clear']); end
+        function clear(obj)
+            obj.Notify([obj.Name ':clear']);
+            if obj.FailClear, error('Test:Underrun','Injected destructor failure.'); end
+        end
         function control(obj,op), obj.Notify([obj.Name ':' op]); end
     end
 end

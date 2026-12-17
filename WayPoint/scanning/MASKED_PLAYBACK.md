@@ -8,9 +8,10 @@ strictly longer than the configured threshold are marked dark.
 The existing UI is wired through `WPStageController`: **Slice** calls
 `wpPrepareScanPlan` and stores `app.hScanPlan`; **Start** calls
 `startScanMapping`, validates that saved plan against the selected object and
-settings, then calls `wpExecuteScanPlan` -> `wpScanImageIO` ->
-`wpExecuteHybridScanPlan`/`WPScanStream` by default. `wpPlayMaskedPath` prepares
-voltage buffers and also supports the optional fully verified per-layer mode.
+settings, then calls `wpExecuteScanPlan` and `wpScanImageIO`. Playback uses
+verified per-layer execution by default, or `wpExecuteHybridScanPlan` and
+`WPScanStream` when streaming is enabled. `wpPlayMaskedPath` prepares voltage
+buffers and supports per-layer playback.
 No separate waveform import or playback command is needed.
 
 `wpSampleMaskedPath` generates one midpoint sample grid for XY and the beam.
@@ -80,7 +81,7 @@ Start validates the settings, calibration snapshot, hardware channels and
 beam timing, then uses those buffers without resampling or recalibration.
 Changing these inputs requires Slice again.
 
-One AO lease spans the scan. The default **Stream small Z steps asynchronously**
+One AO lease spans the scan. The optional **Stream small Z steps asynchronously**
 mode groups consecutive layers in each tile when their planned Z difference is
 no greater than the object's Z spacing plus max(0.1 um, 5% of spacing).
 Mesh spacing is the physical slice Z resolution; template spacing is the
@@ -118,7 +119,7 @@ positions the current layer with the beam OFF, then continues from its generated
 sample offset rather than replaying a whole exposed layer. A short calibrated
 OFF hold precedes the remaining samples to reposition the galvos.
 
-Disable the streaming option for the previous fully verified, per-layer execution
+Leave the streaming option disabled for fully verified, per-layer execution
 path. It also retains task objects when switching waveform IDs, reconfiguring
 and uploading the finite buffer while beam OFF. Native imaging mosaics always wait for their XY tile transfer before their
 ScanImage GRAB; this ablation option does not remove that gate.

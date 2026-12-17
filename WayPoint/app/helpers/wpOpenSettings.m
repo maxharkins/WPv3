@@ -5,12 +5,12 @@ function wpOpenSettings(app)
         if isgraphics(panel), figure(panel); return; end
     end
     if ~isfield(app.Config.Scanning,'BlankBeamInLargeJumps')
-        app.Config.Scanning.BlankBeamInLargeJumps=false;
+        app.Config.Scanning.BlankBeamInLargeJumps=true;
     end
     if ~isfield(app.Config.Scanning,'JumpThreshold_um')
         app.Config.Scanning.JumpThreshold_um=5;
     end
-    if ~isfield(app.Config.Scanning,'OpenLoopMotion'), app.Config.Scanning.OpenLoopMotion=true; end
+    if ~isfield(app.Config.Scanning,'OpenLoopMotion'), app.Config.Scanning.OpenLoopMotion=false; end
     panel=uifigure('Name','WP Settings','Position',[200 200 560 440], ...
         'Resize','off');
     setappdata(app.UIFigure,'WPSettingsPanel',panel);
@@ -55,7 +55,7 @@ function wpOpenSettings(app)
     mode=uicheckbox(g,'Text','Stream small Z steps asynchronously', ...
         'Tag','WPOpenLoopMotion','Value',app.Config.Scanning.OpenLoopMotion, ...
         'ValueChangedFcn',@motionChanged);
-    mode.Tooltip='Default on: stream small within-tile Z steps without arrival waits. Tile changes and larger Z moves stay beam-off until positioning completes.';
+    mode.Tooltip='Stream small within-tile Z steps without arrival waits. Tile changes and larger Z moves stay beam-off until positioning completes.';
     function motionChanged(source,~)
         app.Config.Scanning.OpenLoopMotion=source.Value;
     end

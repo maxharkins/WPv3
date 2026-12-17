@@ -49,7 +49,7 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
         error('moveZaxis_fast:MoveInProgress', ...
             'Z move already in progress. Wait for completion before issuing a new move.');
     end
-
+    
     service();
     zBefore = zaxis_fast_readPosition(hMotors,frame,queryBefore);
     if strcmp(type, 'relative')

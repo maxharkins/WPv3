@@ -2,6 +2,7 @@ function testScanStreaming()
 % Real stream scheduler with bounded fake DAQ buffers, multiple devices and pause.
     root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
     events={}; tasks={}; dispatches=[]; pauseRequested=false; pauseInjected=false;
+    returnZero=false; shortWrite=false;
     r=resource(0); x=resource(1); b=resource(2);
     beam=struct('setPowerFraction',@(value)note(sprintf('beam:%g',value)));
     lease=WPScanAOLease({r,x,b},{[],[],[]},beam);
@@ -52,9 +53,25 @@ function testScanStreaming()
     catch err, assert(strcmp(err.identifier,'WPStage:Cancelled')); caught=true; end
     assert(caught); clear guard;
     assert(sum(endsWith(events,':clear'))==2 && sum(endsWith(events,':abort'))==2 && strcmp(events{end},'beam:0'));
+    % A wrapper may return zero even when DAQ write position confirms success.
+    events={}; tasks={}; returnZero=true;
+    lease=WPScanAOLease({r,x,b},{[],[],[]},beam); guard=onCleanup(@()lease.close());
+    stream=WPScanStream(lease); stream.TaskFactory=@factory; stream.BufferSamples=8; stream.ChunkSamples=3;
+    result=stream.run({wave(12,false)},@service,@dispatch);
+    assert(result.Generated==12 && tasks{2}.Written==12 && tasks{1}.Written==13);
+    clear guard;
+    % A genuinely short write must still stop before either task starts.
+    events={}; tasks={}; shortWrite=true;
+    lease=WPScanAOLease({r,x,b},{[],[],[]},beam); guard=onCleanup(@()lease.close());
+    stream=WPScanStream(lease); stream.TaskFactory=@factory; stream.BufferSamples=8; stream.ChunkSamples=3;
+    caught=false;
+    try, stream.run({wave(12,false)},@service,@dispatch);
+    catch err, assert(strcmp(err.identifier,'WPScan:StreamWrite')); caught=true; end
+    assert(caught && tasks{1}.Starts==0 && tasks{2}.Starts==0); clear guard;
     fprintf('PASS: streaming uploads during output, shared clock, task reuse, OFF endpoints and pause/resume\n');
     function task=factory(name)
         task=StreamPlaybackTestTask(name,@note); tasks{end+1}=task;
+        task.ReturnZero=returnZero; task.ShortWrite=shortWrite;
         if numel(tasks)==2, tasks{1}.Peer=tasks{2}; end
     end
     function dispatch(index)

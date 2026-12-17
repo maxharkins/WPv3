@@ -23,13 +23,23 @@ function run=wpExecuteHybridScanPlan(app,plan,io)
             for g=1:numel(groups)
                 waitPaused();
                 layers=groups{g}; waves=plan.PreparedWaveforms(tile.PreparedWaveformIDs(layers));
+                % Carry layer identity into the stream for live timing output.
+                for j=1:numel(layers)
+                    waves{j}.TimingTile=t;
+                    waves{j}.TimingLayer=layers(j);
+                    waves{j}.TimingZ_um=tile.Z(layers(j));
+                end
                 zTarget=tile.Z(layers(1));
                 current=io.ReadZ(); checkJump(current,zTarget);
                 if g==1
                     wpWaitForStageReady(app); checkFrame();
+                    disp(target)
                     id=stage.moveTo(target,frame.ControlGeneration);
                 end
+                zDispatchClock=tic;
                 token=io.MoveZ(zTarget); % XY and boundary Z travel concurrently.
+                fprintf('Tile %d, layer %d (Z %.3f um): initial Z dispatch call %.6f s (before stream starts)\n', ...
+                    t,layers(1),zTarget,toc(zDispatchClock));
                 if g==1, run.XYResults{end+1}=wpWaitForStageMove(app,id,false); end
                 verifyBoundary(zTarget);
                 while ~isempty(waves)
@@ -48,7 +58,10 @@ function run=wpExecuteHybridScanPlan(app,plan,io)
                     setappdata(app.UIFigure,'WPScanMotionPaused',false);
                     if isempty(waves), break; end
                     current=io.ReadZ(); zTarget=tile.Z(layers(1)); checkJump(current,zTarget);
-                    token=io.MoveZ(zTarget); verifyBoundary(zTarget);
+                    zDispatchClock=tic; token=io.MoveZ(zTarget);
+                    fprintf('Tile %d, layer %d (Z %.3f um): resume Z dispatch call %.6f s (before stream starts)\n', ...
+                        t,layers(1),zTarget,toc(zDispatchClock));
+                    verifyBoundary(zTarget);
                 end
                 io.Blank(); % Group ends at calibrated OFF with retained NI tasks.
                 % Drain the last asynchronous Z request while beam is OFF,
@@ -58,6 +71,7 @@ function run=wpExecuteHybridScanPlan(app,plan,io)
         end
         run.Status='completed';
     catch err
+        disp(run.LayersCompleted)
         try, stage.stop(); stage.service(); catch, end
         run.Error=err.message; run.ErrorIdentifier=err.identifier;
         if strcmp(err.identifier,'WPStage:Cancelled')

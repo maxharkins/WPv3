@@ -45,8 +45,12 @@ classdef WPScanStream < handle
                 tasks{k}.control('DAQmx_Val_Task_Commit');
             end
             written=0; generated=0; dispatched=1; running=false; started=tic;
+            reported=0; previousObserved_s=0;
             result=struct('Paused',false,'Generated',0,'LayerEnds',ends, ...
-                'DispatchLead_s',nan(1,numel(waves)),'Duration_s',total/fs);
+                'DispatchLead_s',nan(1,numel(waves)), ...
+                'DispatchStartOffset_s',nan(1,numel(waves)), ...
+                'DispatchEndOffset_s',nan(1,numel(waves)), ...
+                'DispatchCall_s',nan(1,numel(waves)),'Duration_s',total/fs);
             try
                 % Bounded prefill; the remaining data is uploaded during output.
                 while written<min(capacity,masterTotal)
@@ -57,6 +61,7 @@ classdef WPScanStream < handle
                 while true
                     service();
                     generated=double(master.get('writeTotalSampPerChanGenerated'));
+                    observed_s=toc(started);
                     assert(isfinite(generated) && generated>=0,'WPScan:StreamCounter','Invalid generated-sample count.');
                     % Upload into free driver-buffer space, never block waiting for it.
                     if written<masterTotal
@@ -70,9 +75,41 @@ classdef WPScanStream < handle
                     while dispatched<numel(waves) && generated>=starts(dispatched) && written>starts(dispatched+1)
                         next=dispatched+1;
                         assert(generated<ends(next),'WPScan:ZDispatchLate','Software servicing missed an entire layer before its Z dispatch.');
+                        beforeDispatch=double(master.get('writeTotalSampPerChanGenerated'));
+                        dispatchClock=tic;
                         dispatch(next);
+                        result.DispatchCall_s(next)=toc(dispatchClock);
+                        afterDispatch=double(master.get('writeTotalSampPerChanGenerated'));
+                        result.DispatchStartOffset_s(next)=(beforeDispatch-starts(next))/fs;
+                        result.DispatchEndOffset_s(next)=(afterDispatch-starts(next))/fs;
                         result.DispatchLead_s(next)=(starts(next)-generated)/fs;
+                        w=waves{next};
+                        if isfield(w,'TimingTile') && isfield(w,'TimingLayer') && isfield(w,'TimingZ_um')
+                            fprintf(['Tile %d, layer %d (Z %.3f um): Z dispatch call %.6f s; ' ...
+                                'sample offsets before/after call %+.6f / %+.6f s relative to layer start (negative = before)\n'], ...
+                                w.TimingTile,w.TimingLayer,w.TimingZ_um,result.DispatchCall_s(next), ...
+                                result.DispatchStartOffset_s(next),result.DispatchEndOffset_s(next));
+                        end
                         dispatched=next;
+                    end
+                    % Observation times include MATLAB polling latency; they are
+                    % not hardware timestamps and can span multiple boundaries.
+                    firstReported=reported+1;
+                    lastObserved=find(ends<=generated,1,'last');
+                    while reported<numel(waves) && generated>=ends(reported+1)
+                        reported=reported+1; w=waves{reported};
+                        if isfield(w,'TimingTile') && isfield(w,'TimingLayer') && isfield(w,'TimingZ_um')
+                            if lastObserved>firstReported
+                                fprintf(['Tile %d, layer %d (Z %.3f um): expected %.6f s, ' ...
+                                    'actual interval unavailable (multiple boundaries observed together)\n'], ...
+                                    w.TimingTile,w.TimingLayer,w.TimingZ_um,lengths(reported)/fs);
+                            else
+                                fprintf(['Tile %d, layer %d (Z %.3f um): expected %.6f s, ' ...
+                                    'observed boundary interval %.6f s (MATLAB polling)\n'], ...
+                                    w.TimingTile,w.TimingLayer,w.TimingZ_um,lengths(reported)/fs,observed_s-previousObserved_s);
+                            end
+                        end
+                        previousObserved_s=observed_s;
                     end
                     if master.isTaskDone()
                         assert(written==masterTotal && generated>=masterTotal, ...
@@ -109,20 +146,36 @@ classdef WPScanStream < handle
                 [xy,beam]=samples(first,last);
                 if same
                     count=master.writeAnalogData([xy beam],0,false);
-                    assert(count==n,'WPScan:StreamWrite','Incomplete AO buffer upload.');
+                    verifyWrite(master,count,n,'AO');
                 else
                     slaveLast=min(last,total);
                     if first<=slaveLast
                         count=slave.writeAnalogData(xy(1:slaveLast-first+1,:),0,false);
-                        assert(count==slaveLast-first+1,'WPScan:StreamWrite','Incomplete XY buffer upload.');
+                        verifyWrite(slave,count,slaveLast-first+1,'XY');
                     end
                     count=master.writeAnalogData(beam,0,false);
-                    assert(count==n,'WPScan:StreamWrite','Incomplete beam buffer upload.');
+                    verifyWrite(master,count,n,'beam');
                 end
                 if written==0
                     for q=1:numel(tasks), tasks{q}.set('writeRelativeTo','DAQmx_Val_CurrWritePos'); end
                 end
                 written=last;
+            end
+            function verifyWrite(task,count,expected,label)
+                if isequal(double(count),double(expected)), return; end
+                % Some ScanImage DAQ wrappers return zero despite a complete
+                % write. Accept it only if the DAQ's independent write cursor
+                % confirms the exact expected end position.
+                try, position=double(task.get('writeCurrWritePos')); catch, position=NaN; end
+                if isscalar(position) && position==written+expected, return; end
+                error('WPScan:StreamWrite', ...
+                    ['Incomplete %s buffer upload: requested %d samples/channel, returned %s; ' ...
+                     'offset %d, running %d, configured capacity %d; DAQ write position %s, available space %s, actual capacity %s.'], ...
+                    label,expected,mat2str(count),written,running,capacity,mat2str(position), ...
+                    diagnostic(task,'writeSpaceAvail'),diagnostic(task,'bufOutputBufSize'));
+            end
+            function value=diagnostic(task,name)
+                try, value=mat2str(task.get(name)); catch, value='unavailable'; end
             end
             function [xy,beam]=samples(first,last)
                 xy=zeros(last-first+1,2); beam=repmat(firstWave.Beam_V(end),last-first+1,1);

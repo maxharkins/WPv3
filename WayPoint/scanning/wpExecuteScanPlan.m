@@ -6,6 +6,7 @@ function run=wpExecuteScanPlan(app,plan,io)
     end
     validatePlan(plan);
     openLoop=isfield(plan.Execution.Scanning,'OpenLoopMotion') && plan.Execution.Scanning.OpenLoopMotion;
+    openLoop = true;
     mosaic=isfield(plan,'AcquisitionKind') && strcmp(plan.AcquisitionKind,'mosaic');
     app.isCancelled=false; app.isPaused=false;
     stage=wpRequireStage(app); wpWaitForStageReady(app);
@@ -39,7 +40,10 @@ function run=wpExecuteScanPlan(app,plan,io)
             firstLayer=true;
             for k=order
                 layerClock=tic;
+                tic
                 boundary();
+                tBoundary1Before = toc;
+                fprintf("tBoundary1Before: %.5f\n", tBoundary1Before)
                 z=tile.Z(k);
                 if ~openLoop, currentZ=io.ReadZ(); end
                 if ~isscalar(currentZ) || ~isfinite(currentZ) || abs(z-currentZ)>=800
@@ -55,17 +59,31 @@ function run=wpExecuteScanPlan(app,plan,io)
                 end
                 service();
                 dispatch_s=toc(layerClock);
+                tic
                 token=io.MoveZ(z); % XY and Z travel concurrently
+                tMovementZOnly = toc;
+                fprintf("tMovementZOnly: %.5f\n", tMovementZOnly)
                 if openLoop, currentZ=z; end
                 % Finish positioning before plotting, allocating or uploading
                 % large waveforms. Those operations can block MATLAB while
                 % the moving-stage watchdog needs timely servicing.
+                tic
                 beforeOutput();
+                tBeforeOutput = toc;
+                fprintf("tBeforeOutput: %.5f\n", tBeforeOutput)
                 arrival_s=toc(layerClock);
                 if mosaic
                     beforeOutput(); io.Capture(t,k,z,@service,@beforeOutput);
                 elseif isfield(io,'PlayPrepared')
-                    io.PlayPrepared(plan.PreparedWaveforms{tile.PreparedWaveformIDs(k)},tile.PreparedWaveformIDs(k),@service,@beforeOutput);
+                    wave=plan.PreparedWaveforms{tile.PreparedWaveformIDs(k)};
+                    fprintf('starting play waveform...\n')
+                    playbackClock=tic;
+                    io.PlayPrepared(wave,tile.PreparedWaveformIDs(k),@service,@beforeOutput);
+                    if isfield(wave,'N_beam') && isfield(wave,'Fs_Hz')
+                        fprintf('Tile %d, layer %d (Z %.3f um): expected %.6f s, playback call %.6f s (includes setup and checks)\n', ...
+                            t,k,z,double(wave.N_beam)/wave.Fs_Hz,toc(playbackClock));
+                    end
+                    fprintf('ending play waveform...\n')
                 else
                     xy=tile.PathsXY_um{k}; laser=logical(tile.PathInfo{k}.LaserOn(:));
                     io.Play(xy,laser,@service,@beforeOutput);
@@ -131,8 +149,13 @@ function run=wpExecuteScanPlan(app,plan,io)
         end
     end
     function beforeOutput()
+        tBeforeOutPut_start = tic;
         boundary();
-        if openLoop, return; end
+        if openLoop
+            tBeforeOutPut_end = toc(tBeforeOutPut_start);
+            fprintf("inside beforeOutput time: %.4f\n", tBeforeOutPut_end)
+            return;
+        end
         if ~isempty(pendingXY)
             result=wpWaitForStageMove(app,pendingXY);
             run.XYResults{end+1}=result; pendingXY='';
