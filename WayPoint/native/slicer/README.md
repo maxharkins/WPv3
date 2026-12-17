@@ -79,9 +79,23 @@ ctest --test-dir WayPoint/native/slicer/build -C Release --output-on-failure
 ```
 
 Copy required OpenVDB/TBB DLLs alongside the executable or provide them on PATH.
+For a workspace-local vcpkg installation and CPU-only NanoVDB dependencies,
+after installing Visual Studio 2022 Build Tools with the C++ workload:
+
+```powershell
+git clone --depth 1 https://github.com/microsoft/vcpkg.git WayPoint/build/private/vcpkg
+WayPoint/build/private/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+WayPoint/native/slicer/build-windows-cpu.ps1 -PythonExecutable C:/path/to/python.exe
+```
+
+The script disables CUDA in a local vcpkg overlay, builds the Release executable,
+copies its runtime DLLs alongside it, and runs CTest. Supply Python to include
+the CLI occupancy tests. MATLAB finds `build/Release/wpslicer.exe` automatically.
+Dependencies live under `build/private` so MATLAB's `genpath` skips them.
 The separate NanoVDB CUDA dependency script is preparation only; it does not
 supply the OpenVDB core needed by this CPU build or implement the CUDA backend.
-Windows execution has not been tested on this Mac.
+The Windows CPU build was verified with Visual Studio 2022, OpenVDB/NanoVDB
+12.0.1, all three CTest groups, and MATLAB R2024a (`testNativeSlicer`).
 
 ## Geometry and limits
 
