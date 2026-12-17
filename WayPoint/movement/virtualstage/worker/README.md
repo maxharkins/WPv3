@@ -42,6 +42,24 @@ The CLI reports the bound port as one JSON line; `--port 0` selects a free port.
 It does not launch or compile anything inside MATLAB. Start the worker explicitly
 or through the workstation's normal process supervisor.
 
+Snapshots include `OwnerClientID`. Ready/Idle hardware telemetry does not by
+itself grant motion ownership: the MATLAB transport requires a validated
+handshake. While XY is stationary, ownership lasts for the live TCP connection;
+delayed MATLAB callbacks do not surrender it. Closing the socket releases idle
+ownership. The lease watchdog still stops active XY motion when servicing is
+lost. Old buffered replies inhibit the next move/exposure until a fresh Sync
+arrives; old data alone does not establish that the TCP connection failed.
+`NotOwner` and `ClientLeaseExpired` trigger reconnection, never motion replay.
+Historical rejection results replayed by the worker are acknowledged without
+restarting recovery. Treating a replay as a fresh failure would drop its ACK
+and cause an infinite handshake/rejection loop.
+Each successful handshake advances a MATLAB control generation; an active
+scan is invalidated if that generation changes, even within the same worker
+session. New planned XY moves check the expected generation before submission.
+Waveform generation services the transport between sampling/calibration steps.
+Restart WayPoint to load transport/class updates, and restart the XY worker
+to load worker updates. Keep the production worker's existing hardware JSON.
+
 ## Configure real hardware
 
 Install the pinned binding into a Python environment matching the installed

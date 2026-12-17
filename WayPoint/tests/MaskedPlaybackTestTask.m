@@ -8,6 +8,9 @@ classdef MaskedPlaybackTestTask < handle
         BufferSize
         Data = []
         Fail = ''
+        ClockEdges = 0
+        OnStart = @()[]
+        Started = false
     end
     methods
         function obj=MaskedPlaybackTestTask(name,notify)
@@ -19,7 +22,13 @@ classdef MaskedPlaybackTestTask < handle
             if nargin>4, obj.Clock=source; end
         end
         function value=get(obj,name)
-            assert(strcmp(name,'sampClkRate')); value=obj.Rate;
+            switch name
+                case 'sampClkRate', value=obj.Rate;
+                case 'writeTotalSampPerChanGenerated'
+                    if isempty(obj.Clock), value=obj.Count*obj.Started;
+                    else, value=min(obj.Count,obj.ClockEdges); end
+                otherwise, error('Test:Property','Unexpected property %s',name);
+            end
         end
         function cfgOutputBuffer(obj,n), obj.BufferSize=n; end
         function control(obj,op)
@@ -33,9 +42,13 @@ classdef MaskedPlaybackTestTask < handle
         function start(obj)
             assert(size(obj.Data,1)==obj.Count && obj.BufferSize==obj.Count);
             obj.event('start');
+            obj.Started=true; obj.OnStart();
         end
-        function done=isTaskDone(~), done=true; end
+        function done=isTaskDone(obj)
+            done=obj.Started && (isempty(obj.Clock) || obj.ClockEdges>=obj.Count+1);
+        end
         function stop(obj), obj.event('stop'); end
+        function abort(obj), obj.event('abort'); end
         function clear(obj), obj.event('clear'); end
         function event(obj,op)
             obj.Notify([obj.Name ':' op]);

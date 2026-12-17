@@ -31,14 +31,17 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     pollInterval = double(p.Results.PollInterval);
     timeout = double(p.Results.Timeout);
 
-    [~, hMotors, hZMotor, zAxis] = zaxis_fast_resolve(hSI_or_hSICtl);
+    [~, hMotors, hZMotor] = zaxis_fast_resolve(hSI_or_hSICtl);
 
+    coordinator=WPZController(struct('hMotors',hMotors));
     if zaxis_fast_queryMoving(hZMotor)
         error('moveZaxis_fast:MoveInProgress', ...
             'Z move already in progress. Wait for completion before issuing a new move.');
     end
 
-    zBefore = zaxis_fast_readPosition(hMotors, frame, queryBefore);
+    zBefore = coordinator.read();
+    assert(strcmp(frame,'sample'),'WPZ:Frame', ...
+        'WayPoint Z moves use the ScanImage sample frame. Use ScanImage directly for raw-axis moves.');
     if strcmp(type, 'relative')
         zTarget = zBefore + double(zValue);
     else
@@ -46,51 +49,17 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     end
 
     tMoveStart = tic;
-    switch frame
-        case 'sample'
-            hMotors.moveSampleZ(zTarget, true);
+    token=coordinator.begin(zTarget);
 
-        case 'axes'
-            if ~isprop(hZMotor, 'numAxes')
-                error('moveZaxis_fast:InvalidZMotor', ...
-                    'Z motor does not expose numAxes required for axes-frame moves.');
-            end
-            numAxes = double(hZMotor.numAxes);
-            if ~isscalar(numAxes) || ~isfinite(numAxes) || numAxes < 1 || mod(numAxes, 1) ~= 0
-                error('moveZaxis_fast:InvalidZMotor', 'Invalid hZMotor.numAxes value.');
-            end
-            if zAxis > numAxes
-                error('moveZaxis_fast:InvalidZAxisMapping', ...
-                    'motorAxisXYZ(3) exceeds hZMotor.numAxes.');
-            end
-            tgt = nan(1, numAxes);
-            tgt(zAxis) = zTarget;
-            hZMotor.moveAsync(tgt);
-    end
-
-    if blocking
-        t0 = tic;
-        while true
-            tfMoving = zaxis_fast_queryMoving(hZMotor);
-            if ~tfMoving
-                break;
-            end
-            if toc(t0) > timeout
-                error('moveZaxis_fast:Timeout', ...
-                    'Timed out waiting for Z move completion (%.3f s).', timeout);
-            end
-            pause(pollInterval);
-        end
-    end
-
-    tMove = toc(tMoveStart);
+    coordinator.Timeout_s=timeout;
     if blocking || queryAfter
-        zAfter = zaxis_fast_readPosition(hMotors, frame, queryAfter);
+        zAfter = coordinator.await(token);
         deltaActual = zAfter - zBefore;
     else
         zAfter = NaN;
         deltaActual = NaN;
     end
+    tMove = toc(tMoveStart);
 
     out = struct( ...
         'zBefore', zBefore, ...
@@ -105,7 +74,7 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
         'queryAfter', queryAfter, ...
         'pollInterval_s', pollInterval, ...
         'timeout_s', timeout, ...
-        'tMove_s', tMove);
+        'tMove_s', tMove,'Token',token,'Controller',coordinator);
 end
 
 function tf = isBoolLike(x)

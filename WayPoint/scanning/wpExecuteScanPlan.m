@@ -1,55 +1,68 @@
 function run=wpExecuteScanPlan(app,plan,io)
-% Hardware coordinator: verified XY -> ScanImage Z -> finite galvo playback.
+% Dispatch XY/Z asynchronously, verify arrivals, then finite exposure.
 % IO injection permits hardware-free ordering, cancellation and fault tests.
     if isappdata(app.UIFigure,'WPScanRunning') && getappdata(app.UIFigure,'WPScanRunning')
         error('WPScan:Running','A scan is already running.');
     end
     validatePlan(plan);
-    stage=wpRequireStage(app); stage.service(); stage.assertReady();
-    frame=wpStageFrame(stage);
-    if nargin<3, io=wpScanImageIO(app,plan.Execution.ScanSettings); end
-    io.Blank();
     app.isCancelled=false; app.isPaused=false;
+    stage=wpRequireStage(app); wpWaitForStageReady(app);
+    frame=wpStageFrame(stage);
+    if nargin<3
+        assert(isfield(plan,'PreparedWaveforms'),'WPScan:Plan','Click Slice to prepare playback first.');
+        current=wpScanImageIO(app,plan.Execution.ScanSettings,true);
+        assert(isequaln(current.Signature,plan.Execution.Hardware),'WPScan:StalePlan', ...
+            'ScanImage hardware, objective calibration or beam timing changed. Slice again.');
+        io=wpScanImageIO(app,plan.Execution.ScanSettings);
+    end
+    io.Blank();
     setappdata(app.UIFigure,'WPScanRunning',true);
     cleanup=onCleanup(@()finishScan(app,io));
     run=struct('Status','running','LayersCompleted',0,'XYResults',{{}}, ...
-        'SessionID',stage.SessionID,'StartedAt',datetime('now'),'Error','');
+        'LayerTiming',{{}},'SessionID',stage.SessionID,'StartedAt',datetime('now'),'Error','');
+    pendingXY='';
     try
-        % Read actual ScanImage Z before the first move, never an XY cache.
-        currentZ=io.ReadZ();
-        firstZ=plan.Tiles(1).Z;
-        if strcmp(plan.Execution.Scanning.StartZStack,'Deep'), firstZ=max(firstZ);
-        else, firstZ=min(firstZ); end
-        if ~isscalar(currentZ) || ~isfinite(currentZ) || abs(firstZ-currentZ)>=800
-            error('WPScan:ZGuard','Invalid initial Z or startup Z move of 800 µm or more.');
-        end
         for t=1:numel(plan.Tiles)
             boundary();
             tile=plan.Tiles(t); target=tile.XY+frame.ZeroOffset;
             io.Blank();
-            result=goToStagePath(app,tile.XY,1);
-            run.XYResults{end+1}=result;
-            check();
             if strcmp(plan.Execution.Scanning.StartZStack,'Deep'), [~,order]=sort(tile.Z,'descend');
             else, [~,order]=sort(tile.Z,'ascend'); end
+            firstLayer=true;
             for k=order
-                boundary(); check();
+                layerClock=tic;
+                boundary();
                 z=tile.Z(k);
                 currentZ=io.ReadZ();
                 if ~isscalar(currentZ) || ~isfinite(currentZ) || abs(z-currentZ)>=800
                     error('WPScan:ZGuard','Refusing a Z move of 800 µm or more.');
                 end
-                currentZ=io.MoveZ(z);
-                if ~isfinite(currentZ) || abs(currentZ-z)>0.05
-                    error('WPScan:ZPosition','ScanImage Z readback does not match the layer target.');
+                if firstLayer
+                    wpWaitForStageReady(app); checkReference();
+                    pendingXY=stage.moveTo(target,frame.ControlGeneration);
+                    firstLayer=false;
                 end
-                check();
-                xy=tile.PathsXY_um{k};
-                laser=logical(tile.PathInfo{k}.LaserOn(:));
-                if isprop(app,'CurrentScanLayerAxes') && ~isempty(app.CurrentScanLayerAxes) && isgraphics(app.CurrentScanLayerAxes)
-                    plot(app.CurrentScanLayerAxes,xy(:,1),xy(:,2));
+                service();
+                dispatch_s=toc(layerClock);
+                token=io.MoveZ(z); % XY and Z travel concurrently
+                % Finish positioning before plotting, allocating or uploading
+                % large waveforms. Those operations can block MATLAB while
+                % the moving-stage watchdog needs timely servicing.
+                beforeOutput();
+                arrival_s=toc(layerClock);
+                if isfield(io,'PlayPrepared')
+                    io.PlayPrepared(plan.PreparedWaveforms{tile.PreparedWaveformIDs(k)},tile.PreparedWaveformIDs(k),@service,@beforeOutput);
+                else
+                    xy=tile.PathsXY_um{k}; laser=logical(tile.PathInfo{k}.LaserOn(:));
+                    io.Play(xy,laser,@service,@beforeOutput);
                 end
-                io.Play(xy,laser,@check);
+                run.LayerTiming{end+1}=struct('Tile',t,'Layer',k, ...
+                    'BeforeDispatch_s',dispatch_s,'DispatchAndArrival_s',arrival_s-dispatch_s, ...
+                    'PlaybackCall_s',toc(layerClock)-arrival_s,'Total_s',toc(layerClock));
+                if isfield(io,'PlayPrepared')
+                    run.LayerTiming{end}.Exposure_s=plan.PreparedWaveforms{tile.PreparedWaveformIDs(k)}.duration_s;
+                    run.LayerTiming{end}.WaveformID=tile.PreparedWaveformIDs(k);
+                end
                 io.Blank(); run.LayersCompleted=run.LayersCompleted+1;
                 app.ScanStatusLabel.Text=sprintf('Tile %d/%d · layer %d/%d',t,numel(plan.Tiles),k,numel(tile.Z));
             end
@@ -62,6 +75,8 @@ function run=wpExecuteScanPlan(app,plan,io)
             % Preserve the acquisition error if the UI/transport was closed.
         end
         run.Error=err.message;
+        run.ErrorIdentifier=err.identifier;
+        run.ErrorReport=getReport(err,'extended','hyperlinks','off');
         if strcmp(err.identifier,'WPStage:Cancelled')
             run.Status='cancelled';
         else
@@ -71,14 +86,49 @@ function run=wpExecuteScanPlan(app,plan,io)
         end
     end
     recordRun(app,run);
-    function check(), wpCheckScanStage(app,target,frame); end
-    function boundary()
-        drawnow;
+    function service()
         if ~isvalid(app) || ~isgraphics(app.UIFigure), error('WPStage:Cancelled','WayPoint closed.'); end
-        if app.isCancelled, error('WPStage:Cancelled','Scan cancelled.'); end
+        stage.service(); drawnow;
+        if ~isvalid(app) || ~isgraphics(app.UIFigure) || app.isCancelled
+            error('WPStage:Cancelled','Scan cancelled.');
+        end
+        if ~isempty(stage.ActiveFaults), stage.assertReady(); end
+    end
+    function beforeOutput()
+        boundary();
+        if ~isempty(pendingXY)
+            result=wpWaitForStageMove(app,pendingXY);
+            run.XYResults{end+1}=result; pendingXY='';
+        end
+        while true
+            boundary();
+            checkReference();
+            wpCheckScanStage(app,target,frame);
+            actual=io.AwaitZ(token,@service);
+            if ~isscalar(actual) || ~isfinite(actual) || abs(actual-z)>.1
+                error('WPScan:ZPosition','Fresh Z readback does not match the layer target.');
+            end
+            checkReference();
+            if ~app.isPaused, break; end
+        end
+        wpCheckScanStage(app,target,frame);
+    end
+    function boundary()
+        service();
         while app.isPaused
-            stage.service(); drawnow; pause(0.02);
-            if app.isCancelled, error('WPStage:Cancelled','Scan cancelled.'); end
+            service(); pause(0.02);
+        end
+        checkReference();
+    end
+    function checkReference()
+        if isvalid(stage) && stage.SettingsRevision~=frame.SettingsRevision
+            error('WPStage:ConfigurationChanged','XY settings changed during scanning.');
+        end
+        if isvalid(stage) && stage.ControlGeneration~=frame.ControlGeneration
+            error('WPStage:OwnershipChanged','XY control reconnected during the scan. The run was stopped.');
+        end
+        if ~isvalid(stage) || ~isequaln(wpStageFrame(stage),frame)
+            error('WPStage:ReferenceChanged','XY ownership, reference or settings changed during scanning.');
         end
     end
 end
@@ -91,10 +141,16 @@ function recordRun(app,run)
 end
 
 function finishScan(app,io)
+    if isfield(io,'Close'), io.Close(); end
     try
         io.Blank();
     catch
         % Preserve the original exception during best-effort beam shutdown.
+    end
+    try
+        io.StopZ();
+    catch err
+        warning('WPZ:StopUnconfirmed','Z stop could not be confirmed: %s',err.message);
     end
     if isvalid(app) && isgraphics(app.UIFigure), setappdata(app.UIFigure,'WPScanRunning',false); end
 end

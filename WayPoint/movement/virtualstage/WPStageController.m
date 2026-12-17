@@ -6,6 +6,8 @@ classdef WPStageController < handle
         Listeners={}
         ClockTimer=[]
         Panel=[]
+        PanelListener=[]
+        PanelClosing=false
         Controls=struct()
         Marker=[]
         LastMarkerState=[]
@@ -38,6 +40,15 @@ classdef WPStageController < handle
             if ~isempty(obj.ClockTimer), stop(obj.ClockTimer); delete(obj.ClockTimer); end
             try
                 obj.App.isCancelled=true; obj.App.isPaused=false;
+            catch
+                % AppBase may already be tearing down its properties.
+            end
+            try
+                wpStopZ(obj.App);
+            catch err
+                warning('WPZ:StopUnconfirmed','Z stop could not be confirmed during close: %s',err.message);
+            end
+            try
                 if isa(obj.App.Stage,'VirtualStage') && isvalid(obj.App.Stage)
                     obj.App.Stage.stop(); obj.App.Stage.service();
                 end
@@ -50,8 +61,13 @@ classdef WPStageController < handle
             if isgraphics(obj.Marker), delete(obj.Marker); end
         end
         function open(obj)
+            if ~isvalid(obj) || obj.Closing || ~isvalid(obj.App) || ~isgraphics(obj.App.UIFigure), return; end
             if isgraphics(obj.Panel), figure(obj.Panel); return; end
-            obj.Panel=uifigure('Name','WayPoint stage','Position',[200 200 620 420]);
+            obj.PanelClosing=false; obj.Controls=struct();
+            obj.Panel=uifigure('Name','WayPoint stage','Position',[200 200 620 420], ...
+                'CloseRequestFcn',@(~,~)obj.closePanel());
+            panel=obj.Panel;
+            obj.PanelListener=addlistener(panel,'ObjectBeingDestroyed',@(~,~)obj.forgetPanel(panel));
             g=uigridlayout(obj.Panel,[9 6]);
             g.RowHeight={30,30,42,30,30,30,30,30,'1x'};
             uilabel(g,'Text','Worker port');
@@ -97,7 +113,8 @@ classdef WPStageController < handle
             obj.update();
         end
         function update(obj)
-            if obj.Closing || ~isgraphics(obj.App.UIFigure), return; end
+            if ~isvalid(obj) || obj.Closing || ~isvalid(obj.App) || ~isgraphics(obj.App.UIFigure) || ...
+                    strcmp(obj.App.UIFigure.BeingDeleted,'on'), return; end
             stage=obj.App.Stage; p=wpReadStagePosition(obj.App);
             stale=''; if ~stage.PositionValid, stale=' (last known / invalid)'; end
             text=sprintf('XY %s / %s | X %.3f  Y %.3f µm%s | Z %.3f µm (ScanImage)', ...
@@ -108,15 +125,29 @@ classdef WPStageController < handle
             obj.App.StartScanButton.Enable=onoff(canStart);
             obj.App.StartScanButton.Tooltip=startReason;
             obj.App.SliceButton.Enable=onoff(~running);
-            obj.App.CancelScanButton.Enable=onoff(running || stage.IsMoving);
-            if ~isempty(obj.Panel) && isgraphics(obj.Panel) && isfield(obj.Controls,'Error')
-                c=obj.Controls; c.Status.Text=text;
-                c.Connect.Enable=onoff(~running); c.Disconnect.Enable=onoff(~running);
-                c.Go.Enable=onoff(stage.IsReady && ~running);
-                for k=1:4, c.(['Jog' num2str(k)]).Enable=onoff(stage.IsReady && ~running); end
-                for k=5:6, c.(['Jog' num2str(k)]).Enable=onoff(~isempty(obj.App.hSI) && ~running); end
-                c.Origin.Enable=onoff(stage.PositionValid && ~running);
-                c.Reset.Enable=c.Origin.Enable;
+            zMoving=false;
+            if isappdata(obj.App.UIFigure,'WPZController')
+                z=getappdata(obj.App.UIFigure,'WPZController');
+                if ~isempty(z) && isvalid(z)
+                    zState=z.Motor.getMoveState();
+                    zMoving=zState.Moving || zState.PendingID~=0 || ~zState.StopConfirmed;
+                end
+            end
+            obj.App.CancelScanButton.Enable=onoff(running || stage.IsMoving || zMoving);
+            if obj.panelReady(obj.Panel) && isfield(obj.Controls,'Error')
+                panel=obj.Panel;
+                obj.setPanelValue(panel,'Status','Text',text);
+                obj.setPanelValue(panel,'Connect','Enable',onoff(~running));
+                obj.setPanelValue(panel,'Disconnect','Enable',onoff(~running));
+                obj.setPanelValue(panel,'Go','Enable',onoff(stage.IsReady && ~running));
+                for k=1:4
+                    obj.setPanelValue(panel,['Jog' num2str(k)],'Enable',onoff(stage.IsReady && ~running));
+                end
+                for k=5:6
+                    obj.setPanelValue(panel,['Jog' num2str(k)],'Enable',onoff(~isempty(obj.App.hSI) && ~running));
+                end
+                obj.setPanelValue(panel,'Origin','Enable',onoff(stage.PositionValid && ~running));
+                obj.setPanelValue(panel,'Reset','Enable',onoff(stage.PositionValid && ~running));
                 errorText='';
                 if isstruct(stage.LastError) && isfield(stage.LastError,'Message')
                     errorText=stage.LastError.Message;
@@ -128,9 +159,7 @@ classdef WPStageController < handle
                     errorText=sprintf('%s\n%s: %s',errorText,stage.LastMoveResult.Status,stage.LastMoveResult.Code);
                 end
                 newValue=cellstr(splitlines(string(errorText)));
-                if ~isequal(c.Error.Value,newValue)
-                    c.Error.Value=newValue;
-                end
+                obj.setPanelValue(panel,'Error','Value',newValue);
             end
             if stage.PositionValid && isgraphics(obj.App.SceneAxes)
                 optics={obj.App.Config.ObjectiveId,obj.App.Config.Imaging.Zoom};
@@ -158,6 +187,34 @@ classdef WPStageController < handle
         end
     end
     methods (Access=private)
+        function yes=panelReady(obj,panel)
+            yes=isvalid(obj) && ~obj.Closing && ~obj.PanelClosing && ...
+                ~isempty(panel) && isgraphics(panel) && isequal(obj.Panel,panel) && ...
+                strcmp(panel.BeingDeleted,'off');
+        end
+        function setPanelValue(obj,panel,name,property,value)
+            if ~obj.panelReady(panel) || ~isfield(obj.Controls,name), return; end
+            control=obj.Controls.(name);
+            if ~isgraphics(control) || strcmp(control.BeingDeleted,'on'), return; end
+            try
+                if ~isequaln(control.(property),value), control.(property)=value; end
+            catch err
+                % A graphics property callback can close the panel between
+                % validation and access. Ignore only that teardown case.
+                if ~obj.panelReady(panel) || ~isgraphics(control) || strcmp(control.BeingDeleted,'on'), return; end
+                rethrow(err);
+            end
+        end
+        function closePanel(obj)
+            panel=obj.Panel;
+            obj.forgetPanel(panel); % detach before MATLAB destroys children
+            if isgraphics(panel), delete(panel); end
+        end
+        function forgetPanel(obj,panel)
+            if ~isvalid(obj) || ~isequal(obj.Panel,panel), return; end
+            obj.PanelClosing=true; obj.Controls=struct(); obj.Panel=[];
+            obj.PanelListener=[];
+        end
         function listen(obj)
             obj.Listeners={addlistener(obj.App.Stage,'StateChanged',@(~,~)obj.update()), ...
                 addlistener(obj.App.Stage,'CommandFinished',@(~,~)obj.update())};
@@ -167,6 +224,7 @@ classdef WPStageController < handle
             obj.Listeners={};
         end
         function connect(obj)
+            if ~obj.panelReady(obj.Panel), return; end
             if obj.running(), error('WPStage:ScanRunning','Cannot reconnect during a scan.'); end
             port=obj.Controls.Port.Value; token=obj.Controls.Token.Value;
             if ~isempty(obj.Transport) && obj.App.Config.Stage.Port==port && strcmp(obj.App.Config.Stage.Token,token)
@@ -183,6 +241,11 @@ classdef WPStageController < handle
         function cancel(obj)
             obj.App.isCancelled=true; obj.App.isPaused=false;
             if ~isempty(obj.Transport), obj.App.Stage.stop(); end
+            try
+                wpStopZ(obj.App);
+            catch err
+                warning('WPZ:StopUnconfirmed','Z stop could not be confirmed: %s',err.message);
+            end
         end
         function yes=running(obj)
             yes=isappdata(obj.App.UIFigure,'WPScanRunning') && getappdata(obj.App.UIFigure,'WPScanRunning');

@@ -21,7 +21,7 @@ import uuid
 VERSION = 1
 MAX_FRAME = 2 * 1024 * 1024
 MOVES = {"moveTo", "moveBy", "jog"}
-DEFAULTS = dict(SettleTime_ms=100.0, PositionTolerance_um=0.5,
+DEFAULTS = dict(SettleTime_ms=100.0, PositionTolerance_um=1.0,
                 MoveTimeout_s=30.0, StopTimeout_s=3.0,
                 PositionStaleTimeout_s=1.0, PollIntervalIdle_s=0.2,
                 PollIntervalMoving_s=1.0 / 15.0, MaxSampleGap_s=0.5,
@@ -263,7 +263,7 @@ class Engine:
     def snapshot(self, kind="Snapshot", **fields):
         self.sequence += 1
         return dict(Type=kind, SessionID=self.session, SequenceNumber=self.sequence,
-                    State=copy.deepcopy(self.state), **fields)
+                    OwnerClientID=self.owner or "", State=copy.deepcopy(self.state), **fields)
 
     def publish(self):
         self.emit(self.snapshot())
@@ -294,6 +294,13 @@ class Engine:
 
     def command(self, e):
         command = e.get("CommandType")
+        if command == "clientGone":
+            if e.get("ClientID") == self.owner:
+                if self.active or self.state["MotionState"] not in {"Idle", "Unknown"}:
+                    self.begin_stop("LeaseExpired")
+                self.owner = None
+                self.publish()
+            return
         if command == "lease":
             if e.get("ClientID") == self.owner:
                 self.lease = e.get("_ReceivedAt", self.clock())
@@ -469,7 +476,9 @@ class Engine:
         if self.owner and now - self.lease >= self.settings["ClientLeaseTimeout_s"]:
             if self.active or busy or self.state["MotionState"] not in {"Idle", "Unknown"}:
                 self.begin_stop("LeaseExpired")
-            self.owner = None
+                self.owner = None
+            # Stationary ownership follows the live TCP connection. MATLAB
+            # can be busy with finite DAQ output without surrendering XY.
         stopping = self.state["MotionState"] == "Stopping"
         at_target = not self.active or all(abs(a-b) <= self.settings["PositionTolerance_um"] for a, b in zip(pos, self.state["TargetPosition"]))
         completion_allowed = self.backend.verified or (self.backend.source == "Estimated" and self.settings["AllowEstimatedCompletion"])
@@ -537,7 +546,7 @@ def hardware_process(config, incoming, outgoing):
                         batch.append(incoming.get_nowait())
                     except queue.Empty:
                         break
-                batch.sort(key=lambda e: 0 if e.get("CommandType") in {"stop", "disconnect", "shutdown"} else 1 if e.get("CommandType") == "lease" else 2)
+                batch.sort(key=lambda e: 0 if e.get("CommandType") in {"stop", "disconnect", "shutdown", "clientGone"} else 1 if e.get("CommandType") == "lease" else 2)
                 for command in batch:
                     if command.get("CommandType") == "shutdown":
                         engine.begin_stop("LeaseExpired")
@@ -615,6 +624,11 @@ def serve(config, port):
     def close_client():
         nonlocal client, client_id, rx, tx, pending
         if client is not None:
+            if client_id:
+                try:
+                    incoming.put_nowait(dict(CommandType="clientGone", ClientID=client_id))
+                except (queue.Full, OSError, ValueError):
+                    pass
             selector.unregister(client)
             client.close()
         client, client_id, rx, tx, pending = None, None, bytearray(), bytearray(), []

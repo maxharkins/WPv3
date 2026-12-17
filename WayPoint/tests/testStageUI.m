@@ -20,6 +20,16 @@ function testStageUI(port)
     assert(strcmp(app.StartScanButton.Enable,'off') && strcmp(app.SliceButton.Enable,'off'));
     assert(contains(app.StartScanButton.Tooltip,'already running'));
     setappdata(app.UIFigure,'WPScanRunning',false);
+    % An asynchronous manual Z jog must leave Cancel available even when XY
+    % is idle/disconnected, and Cancel must confirm its stop.
+    hSI.hMotors.AutoComplete=false;
+    moveButtonPressed(app,'up',1); controller.update();
+    assert(strcmp(app.CancelScanButton.Enable,'on'));
+    callback=app.CancelScanButton.ButtonPushedFcn; callback(app.CancelScanButton,[]);
+    assert(hSI.hMotors.StopCount>0 && ~hSI.hMotors.Moving);
+    hSI.hMotors.AutoComplete=true;
+    hSI.hMotors.samplePosition=[0 0 0]; hSI.hMotors.axesPosition=[0 0 0];
+    app.isCancelled=false;
     if nargin>0
         panel=findall(groot,'Type','figure','Name','WayPoint stage');
         click('Connect'); waitUntil(@()app.Stage.IsReady,8);
@@ -44,18 +54,25 @@ function testStageUI(port)
         assert(strcmp(app.StartScanButton.Enable,'off'));
         refreshObjectList(app,1); controller.update();
         assert(strcmp(app.StartScanButton.Enable,'on'));
-        io=struct('ReadZ',@()getZaxis_fast(hSI,'Query',true), ...
-            'MoveZ',@moveZ,'Play',@play,'Blank',@()[]);
+        z=wpGetZController(app);
+        io=struct('ReadZ',@()z.read(@()app.Stage.service()), ...
+            'MoveZ',@(target)z.begin(target,@()app.Stage.service()), ...
+            'AwaitZ',@(token,service)z.await(token,service),'StopZ',@()z.stop(), ...
+            'Play',@play,'Blank',@()[]);
         result=startScanMapping(app,io);
         assert(strcmp(result.Status,'completed') && hSI.hMotors.samplePosition(3)==6);
         assert(app.Stage.IsReady);
         % Closing from an actual worker-motion callback must cancel cleanly,
         % including disposal while the transport is dispatching its message.
-        zCount=numel(hSI.hMotors.ZCommands); lastwarn('');
+        zCount=numel(hSI.hMotors.ZCommands); stops=hSI.hMotors.StopCount; lastwarn('');
+        hSI.hMotors.AutoComplete=false;
         closeListener=addlistener(app.Stage,'MotionChanged',@closeDuringMotion); %#ok<NASGU> Retain listener until dispatch finishes.
         closed=startScanMapping(app,io);
         assert(strcmp(closed.Status,'cancelled'));
-        assert(numel(hSI.hMotors.ZCommands)==zCount);
+        assert(numel(hSI.hMotors.ZCommands)<=zCount+1);
+        if numel(hSI.hMotors.ZCommands)>zCount
+            assert(hSI.hMotors.StopCount>stops && ~hSI.hMotors.Moving);
+        end
         [warningMessage,~]=lastwarn;
         assert(isempty(warningMessage),'Callback disposal warning: %s',warningMessage);
     end
@@ -74,15 +91,18 @@ function testStageUI(port)
             if toc(started)>timeout, error('Test:Timeout','UI stage condition timed out.'); end
         end
     end
-    function z=moveZ(target)
-        result=moveZaxis_fast(hSI,target,'Type','absolute','QueryBefore',true,'QueryAfter',true);
-        z=result.zAfter;
-    end
-    function play(~,~,service)
+    function play(~,~,service,beforeOutput)
+        beforeOutput();
         controller.update(); assert(strcmp(app.StartScanButton.Enable,'off'));
+        generation=app.Stage.ControlGeneration;
+        % Simulate a blocking NI call longer than the idle lease interval.
+        % XY is already verified stationary; this must not reconnect it.
+        System.Threading.Thread.Sleep(int32(3500));
+        service();
         started=tic;
         % Longer than the default lease: servicing must retain ownership.
         while toc(started)<3.3, service(); drawnow; pause(0.02); end
+        assert(app.Stage.ControlGeneration==generation);
     end
 
 end

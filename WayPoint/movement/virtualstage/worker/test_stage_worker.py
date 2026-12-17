@@ -87,6 +87,31 @@ class WorkerTests(unittest.TestCase):
         self.engine.command(e)
         self.assertEqual(self.result(e)['Code'], 'SessionChanged')
 
+    def test_socket_close_stops_active_move_and_releases_owner(self):
+        e = self.send('moveTo', {'Position': [500, 500]})
+        self.engine.command(dict(CommandType='clientGone', ClientID='test'))
+        self.settle()
+        self.assertIsNone(self.engine.owner)
+        self.assertEqual(self.result(e)['Status'], 'Cancelled')
+        self.assertEqual(self.result(e)['Code'], 'LeaseExpired')
+        self.assertNotEqual(self.backend.position, [500, 500])
+
+    def test_idle_owner_survives_callback_gap_until_socket_closes(self):
+        self.assertEqual(self.engine.snapshot()['OwnerClientID'], 'test')
+        self.engine.lease -= 10
+        self.engine.poll()
+        self.assertEqual(self.engine.snapshot()['OwnerClientID'], 'test')
+        self.assertEqual(self.engine.state['ConnectionState'], 'Ready')
+        self.engine.command(dict(CommandType='clientGone', ClientID='test'))
+        self.assertIsNone(self.engine.owner)
+        denied = self.send('moveTo', {'Position': [10, 20]})
+        self.assertEqual(self.result(denied)['Code'], 'NotOwner')
+        self.assertEqual(self.backend.target, [0, 0])
+        connected = self.send('connect')
+        handshake = self.engine.ledger[connected['CommandID']]['handshake']
+        self.assertEqual(handshake['OwnerClientID'], 'test')
+        self.assertEqual(self.backend.target, [0, 0])
+
     def test_timeout_and_disconnect(self):
         self.send('configure', {'MoveTimeout_s': 0.005})
         e = self.send('moveTo', {'Position': [500, 500]})

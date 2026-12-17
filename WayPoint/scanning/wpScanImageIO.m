@@ -1,4 +1,5 @@
-function io=wpScanImageIO(app,settings)
+function io=wpScanImageIO(app,settings,preparing)
+    if nargin<3, preparing=false; end
 % ScanImage owns Z, beam and galvos. The worker owns only XY stage motion.
     if ~strcmpi(app.hSI.acqState,'idle')
         error('WPScan:ScanImageBusy','Stop ScanImage acquisition/focus before starting a scan.');
@@ -16,15 +17,69 @@ function io=wpScanImageIO(app,settings)
     [~,~,model]=micronsToDegrees([],[],[],app.Config.ObjectiveId);
     spacing=settings.scan_hatch_spacing_um;
     period=spacing/(settings.scan_speed_mm_s*1000);
-    io=struct('ReadZ',@()getZaxis_fast(app.hSI,'Query',true), ...
-        'MoveZ',@moveZ,'Play',@play,'Blank',@()beam.setPowerFraction(0));
-    function actual=moveZ(target)
-        out=moveZaxis_fast(app.hSI,target,'Type','absolute','QueryBefore',true,'QueryAfter',true,'Blocking',true);
-        actual=out.zAfter;
+    signature=struct('X',x,'Y',y,'Beam',beam,'Model',model, ...
+        'BeamLead_s',app.hSI.hScan2D.beamClockDelay, ...
+        'XCalibration',calibration(x),'YCalibration',calibration(y), ...
+        'BeamCalibration',calibration(beam));
+    if preparing
+        io=struct('Prepare',@prepare,'Signature',signature);
+        return;
     end
-    function play(xy,laserOn,service)
+    lease=WPScanAOLease({x.hAOControl,y.hAOControl,beam.hAOControl},{x,y,beam},beam);
+    z=wpGetZController(app);
+    io=struct('ReadZ',@()z.read(@serviceStage),'MoveZ',@(target)z.begin(target,@serviceStage), ...
+        'AwaitZ',@(token,service)z.await(token,service),'StopZ',@()z.stop(), ...
+        'Play',@play,'PlayPrepared',@playPrepared,'Close',@()lease.close(),'Blank',@blank);
+    function serviceStage()
+        app.Stage.service(); drawnow;
+        if app.isCancelled || ~isgraphics(app.UIFigure), error('WPStage:Cancelled','Scan cancelled.'); end
+    end
+    function wave=prepare(xy,laserOn)
+        assert(exist('wpMaskedWaveformNative','file')==3,'WPScan:NativeMissing', ...
+            'Build wpMaskedWaveformNative before slicing for playback.');
+        wave=wpPlayMaskedPath(x,y,beam,xy,laserOn,spacing,period, ...
+            settings.power_pct/100,model,@()[],PrepareOnly=true, ...
+            BeamLead_s=signature.BeamLead_s);
+    end
+    function blank()
+        if ~any(lease.Released), beam.setPowerFraction(0); end
+        % Every completed prepared buffer ends at calibrated OFF voltage.
+    end
+    function playPrepared(wave,id,service,beforeOutput)
+        play([],[],service,beforeOutput,wave,id);
+    end
+    function play(xy,laserOn,service,beforeOutput,wave,id)
+        if nargin<5, wave=[]; end
+        if nargin<6, id=0; end
+        authorized=false; request=z.ActiveToken; control=app.Stage.ControlGeneration;
         wpPlayMaskedPath(x,y,beam,xy,laserOn,spacing,period, ...
-            settings.power_pct/100,model,service, ...
+            settings.power_pct/100,model,@poll, ...
+            Lease=lease,WaveformID=id,Prepared=wave,BeforeOutput=@authorize, ...
             BeamLead_s=app.hSI.hScan2D.beamClockDelay);
+        function authorize()
+            beforeOutput(); z.assertAt(request); authorized=true;
+        end
+        function poll()
+            service();
+            if authorized
+                wpCheckExposureFaults(app,z,request,control);
+            else
+                if ~strcmpi(app.hSI.acqState,'idle')
+                    error('WPScan:ScanImageBusy','ScanImage became active during WayPoint playback.');
+                end
+                z.healthy();
+            end
+        end
     end
+end
+
+function values=calibration(resource)
+    names={'positionLUT','voltsPerDistance','distanceVoltsOffset','travelRange', ...
+        'powerFractionLimit','powerFraction2ModulationVoltLut','powerFraction2ModulationVoltLutDefault','outputRange_V'};
+    values=struct();
+    for k=1:numel(names)
+        if isprop(resource,names{k}), values.(names{k})=resource.(names{k}); end
+    end
+    ao=resource.hAOControl;
+    values.Device=ao.hDAQ.name; values.Channel=ao.channelID; values.AORange=ao.outputRange_V;
 end

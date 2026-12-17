@@ -44,8 +44,9 @@ function testVirtualStage()
     assert(strcmp(stage.SessionID,'session1'));
     id2=stage.moveTo([15 25]);
     now=2; stage.service();
-    assert(~stage.PositionValid && strcmp(stage.ConnectionState,'Reconnecting'));
-    assert(strcmp(stage.getResult(id2).Status,'UnknownOutcome'));
+    assert(~stage.PositionValid && strcmp(stage.ConnectionState,'Ready'));
+    assert(isempty(stage.getResult(id2))); % stale data does not invent a socket loss
+    assert(strcmp(stage.State.LastError.Code,'FeedbackStale'));
     assert(isequal(stage.Position,[13 24]));
     % Reconnect to a new reference: retain numbers, inhibit moves until origin acknowledged.
     connectID=stage.connect(); m.CommandID=connectID; m.SessionID='session2';

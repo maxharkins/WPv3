@@ -12,7 +12,7 @@ function z = getZaxis_fast(hSI_or_hSICtl, varargin)
     parse(p, hSI_or_hSICtl, varargin{:});
 
     frame = lower(validatestring(p.Results.Frame, {'sample', 'axes'}));
-    doQuery = logical(p.Results.Query);
     [~, hMotors] = zaxis_fast_resolve(hSI_or_hSICtl);
-    z = zaxis_fast_readPosition(hMotors, frame, doQuery);
+    % Query is retained for compatibility; reads always validate freshness.
+    z = zaxis_fast_readPosition(hMotors, frame, true);
 end

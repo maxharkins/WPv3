@@ -1,122 +1,100 @@
-# Z-Fast API for WPv3 / ScanImage
+# Asynchronous Z through ScanImage
 
-This module provides a Z-only motion API that reuses existing ScanImage objects (`hSI` / `hSICtl`) and does not open a second serial connection.
+WayPoint uses `WPZController` for scan Z and manual Z jogging. ScanImage owns
+the mapped Z motor, sample-coordinate transforms and controller connection.
+The XY VirtualStage remains XY-only.
 
-## WayPoint integration
+## Scan execution
 
-- Manual Z and scanning call `moveZaxis_fast(app.hSI, ...)` directly.
-- Position readback and move completion come exclusively from ScanImage.
-- The XY `app.Stage` object has two coordinates and never caches Z.
-- Scanning queries Z before and after each layer move and verifies the readback.
+A layer move is dispatched with
+`motors.moveSampleNoQuery([NaN NaN target],true)` (or `moveSample` when the
+fast method is unavailable). XY and Z are dispatched together; both arrivals
+are verified before large plotting/buffer operations. After upload, the
+pre-output callback verifies the specific move/session and unchanged sample-coordinate frame, and
+requires fresh sample Z within 0.1 um of the target. The output clock cannot
+start before that callback succeeds. During playback, cancellation, reported
+controller faults, unexpected motion and actual connection loss still stop
+output. Sample-age checks run at exposure boundaries rather than aborting a
+finite waveform because MATLAB serviced a callback late. Cancel, scan failure
+and window close stop outstanding Z motion.
 
-## Sample vs Axes
+Manual Z jogs submit asynchronously through the same coordinator. They do
+not wait for physical travel to finish before returning to the UI.
 
-- `Frame='sample'`: Uses ScanImage sample-space coordinates (`hSI.hMotors.samplePosition(3)`), i.e. relative/sample coordinates.
-- `Frame='axes'`: Uses controller-axis coordinates (`hSI.hMotors.axesPosition(3)`), i.e. absolute mapped motor-axis coordinates.
+## Adapter and worker
 
-## Function Signature
+`+waypointz/Scientifica.m` is the ScanImage resource adapter.
+`wpZWorker.ps1` owns the serial port in a child process. The worker preserves
+the controller's configured speed/acceleration, checks its envelope and
+limits, polls status/position, and reports verified completion after the
+configured settling period. An uncertain absolute move is never retried.
 
-```matlab
-out = moveZaxis_fast(hSI_or_hSICtl, zValue, ...
-    'Type', 'relative|absolute', ...
-    'Frame', 'sample|axes', ...
-    'QueryBefore', false, ...
-    'QueryAfter', false, ...
-    'Blocking', true, ...
-    'PollInterval', 0.005, ...
-    'Timeout', 5)
-```
+Protocol version 3 correlates sample/stop requests and includes worker request
+receive and position-query start times. The adapter bounds sample age using
+the local request-send clock plus worker processing time. Time buffered in
+the pipe remains part of sample age; receipt never resets old data to fresh.
+Unsolicited startup coordinates have unknown age until a correlated sample
+arrives. Watchdogs run on explicit service calls as well as the 20 ms timer.
+The worker also produces idle telemetry independently, scheduling the next
+poll 50 ms after each status/position query completes. MATLAB or NI/UI stalls
+therefore do not stop measurement production. Serial round-trip time adds
+to that cadence. Correlated requests establish a conservative worker-clock
+offset bound for streamed samples; the bound expires after 3 seconds and
+includes millisecond timestamp quantization plus a 1 ms/s drift margin.
+Buffered samples retain their measurement age. Both the adapter class and
+worker must be reloaded together for protocol version 3.
+Terminal faults clear pending requests and retain the original fault. The
+worker reports whether a failed move was not dispatched, was stopped, or has
+an unconfirmed motion outcome; only confirmed outcomes suppress a stop wait.
+A limit-state mismatch remains a blocking fault and is never adopted as a
+new baseline automatically.
 
-## Options and Defaults
+`WPZController.begin` returns a session/move/frame token. `await` services the
+caller while waiting, refreshes stale feedback and checks target position.
+A stopped, superseded or previous-session token cannot authorize exposure.
 
-- `Type` (default: `'relative'`)
-- `Frame` (default: `'sample'`)
-- `QueryBefore` (default: `false`)
-- `QueryAfter` (default: `false`)
-- `Blocking` (default: `true`)
-- `PollInterval` (default: `0.005` seconds)
-- `Timeout` (default: `5` seconds)
+## Loading this version
 
-Behavior:
+Restart ScanImage after changing these class files. Put this repository's
+`movement/zfast` directory on the MATLAB path before ScanImage starts so its
+MDF can resolve `waypointz.Scientifica`. Existing live objects cannot acquire
+the new methods by replacing files. No changes to `SIEnv.m` are required here.
 
-- `Type='relative'`: `zTarget = currentZ + zValue`
-- `Type='absolute'`: `zTarget = zValue`
-- `QueryBefore=true`: forces `hMotors.queryPosition([false false true], true)` before reading `zBefore`
-- `QueryAfter=true`: forces `hMotors.queryPosition([false false true], true)` before reading `zAfter`
-- `Blocking=true`: waits for move completion by polling `queryMoving()`
-- `Blocking=false`: sends move command and returns immediately
+Set `WAYPOINT_Z_CONFIG` to the existing commissioned worker configuration.
+Hardware mode requires COM8, the exact verified controller firmware version,
+raw-step envelope (`minSteps`, `maxSteps`, `maxMoveSteps`), `settleMs` and
+`idleLimitReply`. Do not use simulator bounds for hardware. The ScanImage MDF
+must retain the rig's Z motor axis mapping, sign/scale and zeroed sample frame.
+The installed Sandbox Motors class already contains the two conditional
+WayPoint adapter rethrows in `moveAxes`; those must remain in place so driver
+failures reach the scan coordinator. The adapter checks for them in hardware
+mode. Do not create a second connection to the Z controller.
 
-## Copy/Paste Examples
+## Compatibility functions
 
-Relative sample blocking:
+`getZaxis_fast`, `moveZaxis_fast` and `waitZaxis_fast` remain wrappers for
+existing scripts. WayPoint UI/scans no longer depend on them. Reads validate
+freshness even when the legacy `Query` option is false. Moves use the sample
+frame only; raw-axis moves must be issued explicitly through ScanImage.
+`moveZaxis_fast(...,'Blocking',false,'QueryAfter',false)` returns a `Token`
+and `Controller`; use `out.Controller.await(out.Token,service)` to verify that
+specific move. A requested final readback waits for completion.
+`PollInterval` is accepted for source compatibility; adapter polling controls
+the actual cadence. The legacy wait verifies the currently submitted move;
+scan exposure authorization always uses the dispatch token.
 
-```matlab
-out = moveZaxis_fast(hSI, 100.00, ...
-    'Type','relative', ...
-    'Frame','sample', ...
-    'Blocking',true, ...
-    'QueryAfter',true);
-```
+## Verification
 
-Absolute sample blocking:
+`testZWorker.ps1` exercises the worker simulator only.
+`testScanImageZAdapter(scanImageRoot)` uses the actual ScanImage base classes
+with the simulator worker and includes delayed-pipe freshness regression.
+That regression blocks MATLAB for 800 ms, verifies the buffered completion
+remains old, and checks that independently produced, newer idle telemetry
+arrives without a MATLAB polling timer.
+`testAsyncZController`, `testMaskedPlayback`, `testStageIntegration` and
+`testStageUI` test cancellation, tokens, frame changes, stale/incorrect Z and
+the upload -> Z verification -> task-start ordering without hardware.
 
-```matlab
-out = moveZaxis_fast(hSI, 2500.0, ...
-    'Type','absolute', ...
-    'Frame','sample', ...
-    'Blocking',true, ...
-    'QueryAfter',true);
-```
-
-Relative axes non-blocking:
-
-```matlab
-out = moveZaxis_fast(hSI, 50.0, ...
-    'Type','relative', ...
-    'Frame','axes', ...
-    'Blocking',false);
-```
-
-`hSICtl` usage:
-
-```matlab
-out = moveZaxis_fast(hSICtl, 100.00, ...
-    'Type','relative', ...
-    'QueryBefore',false, ...
-    'QueryAfter',true);
-```
-
-## Exact Call Requested
-
-```matlab
-out = moveZaxis_fast(hSI, 100.00, ...
-    'Type','relative', ...
-    'QueryBefore',false, ...
-    'QueryAfter',true);
-```
-
-## Failure Modes
-
-- Invalid SI handle (`hSI` / `hSICtl` / wrapper cannot be resolved)
-- Missing Z motor mapping (`hMotorXYZ{3}` / `motorAxisXYZ(3)` invalid)
-- Move already in progress (`queryMoving()` true at command start)
-- Timeout while waiting for completion (`Blocking=true`, `Timeout` exceeded)
-
-## Minimal Validation Workflow
-
-With ScanImage open:
-
-```matlab
-z0 = hSI.hMotors.samplePosition(3);
-
-out1 = moveZaxis_fast(hSI, 200, 'Type','relative', 'Frame','sample', 'QueryAfter',true);
-out2 = moveZaxis_fast(hSI, z0, 'Type','absolute', 'Frame','sample', 'QueryAfter',true);
-
-disp(out1)
-disp(out2)
-```
-
-Expected:
-
-- `out1.deltaActual` close to `+200`
-- `out2.zAfter` close to `z0`
+Simulator timing is not a measurement of real travel or optical settling.
+Verify real dispatch latency, readback age, stop behavior, and settled focus
+with the beam disabled before exposure.

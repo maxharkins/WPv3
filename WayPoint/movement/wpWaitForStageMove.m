@@ -36,7 +36,7 @@ function result=wpWaitForStageMove(app,id)
     if ~isfield(result,'CompletionQuality') || ~strcmp(result.CompletionQuality,'Verified')
         error('WPStage:UnverifiedMove','Acquisition requires verified XY completion.');
     end
-    stage.assertReady();
+    wpWaitForStageReady(app);
     if ~stage.IsSettled, error('WPStage:NotSettled','XY settling is not verified.'); end
 end
 function checkUI(app)

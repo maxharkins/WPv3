@@ -2,7 +2,9 @@ function z = zaxis_fast_readPosition(hMotors, frame, doQuery)
 %ZAXIS_FAST_READPOSITION Read Z in requested coordinate frame.
 
     if doQuery
-        hMotors.queryPosition([false false true], true);
+        motor=hMotors.hMotorXYZ{3};
+        assert(ismethod(motor,'requirePosition'),'WPZ:Adapter','Updated Z adapter is required.');
+        motor.requirePosition(.1);
     end
 
     switch frame

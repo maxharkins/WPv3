@@ -1,8 +1,11 @@
 function wpCheckScanStage(app,target,frame)
-% Called before/during playback. Loss or external motion aborts beam playback.
+% Boundary verification before exposure; not a per-sample-age playback gate.
     if ~isvalid(app) || ~isgraphics(app.UIFigure), error('WPStage:Cancelled','WayPoint closed.'); end
     stage=wpRequireStage(app); stage.service();
     if app.isCancelled, error('WPStage:Cancelled','Scan cancelled.'); end
+    if stage.ControlGeneration~=frame.ControlGeneration
+        error('WPStage:OwnershipChanged','XY control reconnected during the scan. The run was stopped.');
+    end
     if ~strcmp(stage.SessionID,frame.SessionID) || ...
             ~strcmp(stage.CoordinateReferenceID,frame.ReferenceID) || ...
             ~isequal(stage.ZeroOffset,frame.ZeroOffset)
@@ -11,8 +14,16 @@ function wpCheckScanStage(app,target,frame)
     if stage.SettingsRevision~=frame.SettingsRevision
         error('WPStage:ConfigurationChanged','XY settings changed during scanning.');
     end
-    stage.assertReady();
-    if ~stage.IsSettled || any(abs(stage.Position-target)>stage.Settings.PositionTolerance_um)
-        error('WPStage:MovedDuringScan','XY is not settled at the accepted tile position.');
+    % Arrival was accepted by wpWaitForStageMove. Idle feedback jitter may
+    % toggle Settled afterward; do not require a second settling cycle.
+    if ~stage.PositionValid || ~isempty(stage.ActiveMoveID) || ~isempty(stage.ActiveFaults)
+        stage.assertReady();
+    end
+    tolerance=1; % XY encoder reports whole microns; acceptance is per axis.
+    delta=stage.Position-target;
+    if any(abs(delta)>tolerance)
+        error('WPStage:MovedDuringScan', ...
+            'XY left the accepted tile position: offset [%g, %g] um; tolerance %g um.', ...
+            delta(1),delta(2),tolerance);
     end
 end

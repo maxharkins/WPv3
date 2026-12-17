@@ -25,6 +25,16 @@ function testMaskedPathSampling()
     mustFail(@()wpSampleMaskedPath(xy,[1;NaN;0],1,1e-6),'WPScan:Segments');
     mustFail(@()wpSampleMaskedPath(xy,[1;0],1,1e-6),'WPScan:Segments');
     mustFail(@()wpSampleMaskedPath(zeros(2),true,1,1e-6),'WPScan:Empty');
+    rng(9);
+    for trial=1:30
+        xy=cumsum(randn(50,2)); xy(11,:)=xy(10,:);
+        mask=rand(49,1)>.3;
+        native=wpSampleMaskedPath(xy,mask,.13,1e-5,BeamLead_s=1.5e-5);
+        reference=wpSampleMaskedPath(xy,mask,.13,1e-5,BeamLead_s=1.5e-5,UseNative=false);
+        assert(strcmp(native.Sampler,'C++'));
+        assert(max(abs(native.XY_um-reference.XY_um),[],'all')<1e-10);
+        assert(isequal(native.LaserOn,reference.LaserOn));
+    end
     disp('Masked path sampling passed.');
 end
 function mustFail(f,id)

@@ -67,8 +67,6 @@ classdef VirtualStageTransport < handle
                     obj.SyncNonce=char(java.util.UUID.randomUUID());
                     obj.SyncStarted=now;
                     obj.Outgoing{end+1}=struct('Type','Sync','Nonce',obj.SyncNonce,'ClientID',obj.Stage.ClientID);
-                elseif ~isempty(obj.SyncNonce) && now-obj.SyncStarted>1
-                    error('VirtualStage:SyncTimeout','Worker synchronization timed out.');
                 end
                 for k=1:128
                     if isempty(obj.WriteBuffer)
@@ -100,7 +98,8 @@ classdef VirtualStageTransport < handle
                     end
                     elapsed=toc(obj.Epoch)-obj.SyncStarted;
                     obj.SyncNonce=''; obj.NextSync=toc(obj.Epoch)+0.05;
-                    if elapsed>1, error('VirtualStage:StaleTransport','Response exceeded transport deadline.'); end
+                    % A buffered response is old data, not a broken socket.
+                    % Include its age below; the next Sync obtains fresh data.
                     messages=packet.Messages;
                     if ~iscell(messages), messages=num2cell(messages); end
                     for j=1:numel(messages)
@@ -113,17 +112,39 @@ classdef VirtualStageTransport < handle
                             m.State.TargetPosition=obj.restoreXY(m.State.TargetPosition);
                         end
                         if strcmp(m.Type,'Handshake')
+                            if ~strcmp(m.CommandID,obj.ConnectCommandID), continue; end
+                            if isfield(m,'OwnerClientID') && ~strcmp(m.OwnerClientID,obj.Stage.ClientID)
+                                error('VirtualStage:OwnershipLost','XY handshake did not grant ownership to this client.');
+                            end
                             obj.Stage.receive(m);
                             if ~isvalid(obj), return; end
                             obj.HandshakeReady=true;
                         elseif obj.HandshakeReady || (strcmp(m.Type,'Result') && strcmp(m.CommandID,obj.ConnectCommandID))
+                            if strcmp(m.Type,'Snapshot') && obj.HandshakeReady && ...
+                                    isfield(m,'OwnerClientID') && ~strcmp(m.OwnerClientID,obj.Stage.ClientID)
+                                error('VirtualStage:OwnershipLost','XY worker control lease expired or belongs to another client.');
+                            end
                             % Ordinary snapshots cannot restore readiness before
                             % the controlling-client lease has been reacquired.
+                            observedResult=false;
+                            if strcmp(m.Type,'Result')
+                                observedResult=~isempty(obj.Stage.getResult(m.CommandID));
+                            end
                             obj.Stage.receive(m);
+                            if ~isvalid(obj), return; end
+                            if strcmp(m.Type,'Result') && ~observedResult && isfield(m,'Result') && ...
+                                    any(strcmp(m.Result.Code,{'NotOwner','ClientLeaseExpired'}))
+                                error('VirtualStage:OwnershipLost','XY worker rejected control ownership; reacquiring a handshake without replaying the move.');
+                            end
                         end
                     end
                 end
                 if ~isvalid(obj), return; end
+                if ~isempty(obj.SyncNonce) && toc(obj.Epoch)-obj.SyncStarted>1
+                    % Check only after draining the socket. A long MATLAB/NI
+                    % call may have delayed receipt of an existing response.
+                    error('VirtualStage:SyncTimeout','Worker did not return a synchronization response.');
+                end
                 if strcmp(obj.Stage.ConnectionState,'Connecting') && now-obj.ConnectStarted>5
                     error('VirtualStage:HandshakeTimeout','Worker did not complete the hardware handshake.');
                 end

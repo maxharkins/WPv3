@@ -6,6 +6,8 @@ classdef WPScanAOLease < handle
         Users
         Beam
         Released = false(1,3)
+        WaveformID = 0
+        Completed = false
     end
     methods
         function obj=WPScanAOLease(resources,users,beam)
@@ -18,12 +20,18 @@ classdef WPScanAOLease < handle
                 r.unreserve(user); obj.Released(k)=true;
             end
         end
-        function close(obj)
+        function resetTasks(obj)
             % Stop the clock producer first, then clear consumers before
             % restoring ownership and applying calibrated beam-off voltage.
             for k=1:numel(obj.Tasks)
                 try
-                    obj.Tasks{k}.stop();
+                    if obj.Completed
+                        obj.Tasks{k}.stop();
+                    else
+                        % ScanImage's abort suppresses expected warning
+                        % 200010 when interrupting finite generation.
+                        obj.Tasks{k}.abort();
+                    end
                 catch
                 end
             end
@@ -34,6 +42,9 @@ classdef WPScanAOLease < handle
                 end
             end
             obj.Tasks={};
+        end
+        function close(obj)
+            obj.resetTasks();
             for k=1:numel(obj.Resources)
                 if obj.Released(k)
                     try

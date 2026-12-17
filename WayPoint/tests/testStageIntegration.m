@@ -3,7 +3,8 @@ function testStageIntegration()
     root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
     app=StageIntegrationTestApp(); cleanup=onCleanup(@()delete(app));
     motor=StageIntegrationTestMotor(); app.hSI=struct('hMotors',motor);
-    stage=VirtualStage(@send,'StartTimer',false); played={};
+    stage=VirtualStage(@send,'StartTimer',false); played={}; zStops=0; wrongZ=false;
+    deferXY=false; heldXY=[];
     app.Stage=stage; seq=0; order={}; completion='Verified'; cancel=false; playMode='normal'; blanks=0;
     s=VirtualStage.initialState();
     s.Settings=struct('PositionStaleTimeout_s',20,'HeartbeatTimeout_s',20, ...
@@ -28,11 +29,22 @@ function testStageIntegration()
         'PathInfo',{{struct('LaserOn',[true;false]),struct('LaserOn',[true;true])}});
     plan=struct('Tiles',tile,'Execution',struct('ScanSettings',struct(), ...
         'Scanning',struct('StartZStack','Deep')));
-    io=struct('ReadZ',@readZ,'MoveZ',@moveZ,'Play',@play,'Blank',@blank);
-    order={}; run=wpExecuteScanPlan(app,plan,io);
+    io=struct('ReadZ',@readZ,'MoveZ',@moveZ,'AwaitZ',@awaitZ, ...
+        'StopZ',@stopZ,'Play',@play,'Blank',@blank);
+    order={}; deferXY=true; run=wpExecuteScanPlan(app,plan,io); deferXY=false;
     assert(strcmp(run.Status,'completed') && run.LayersCompleted==2);
-    assert(isequal(order,{'read','xy','read','z2','play-on','read','z1','play-masked'}));
+    assert(isequal(order,{'read','xy','z2','play-on','read','z1','play-masked'}));
     assert(~getappdata(app.UIFigure,'WPScanRunning'));
+    assert(zStops==1);
+    playMode='stale-during-exposure';
+    generation=stage.ControlGeneration;
+    run=wpExecuteScanPlan(app,plan,io);
+    assert(strcmp(run.Status,'completed') && stage.ControlGeneration==generation);
+    playMode='normal';
+    wrongZ=true; order={}; beforeStops=zStops;
+    mustFail(@()wpExecuteScanPlan(app,plan,io),'WPScan:ZPosition');
+    assert(~any(startsWith(order,'play')) && zStops>beforeStops);
+    wrongZ=false;
     originalSI=app.hSI; app.hSI=struct('acqState','focus');
     mustFail(@()wpScanImageIO(app,struct()),'WPScan:ScanImageBusy');
     app.hSI=originalSI;
@@ -50,8 +62,21 @@ function testStageIntegration()
     % Estimated completion cannot reach Z or playback.
     order={}; completion='EstimatedCompletion';
     mustFail(@()wpExecuteScanPlan(app,plan,io),'WPStage:UnverifiedMove');
-    assert(~any(startsWith(order,'z')) && ~any(startsWith(order,'play')));
+    assert(~any(startsWith(order,'play'))); % both moves may start; exposure must wait for verified XY
     completion='Verified';
+    % A same-worker ownership handshake still invalidates the scan's control
+    % generation, even if coordinate origin and reported position are intact.
+    frame=wpStageFrame(stage); target=stage.Position;
+    s.Settled=false; s.MotionState='Settling'; stage.receive(message('Snapshot',''));
+    wpCheckScanStage(app,target,frame); % idle jitter does not revoke accepted arrival
+    s.Position=target+[1.01 0]; stage.receive(message('Snapshot',''));
+    mustFail(@()wpCheckScanStage(app,target,frame),'WPStage:MovedDuringScan');
+    s.Position=target; s.Settled=true; s.MotionState='Idle'; stage.receive(message('Snapshot',''));
+    connectID=stage.connect(); stage.receive(message('Handshake',connectID));
+    mustFail(@()wpCheckScanStage(app,target,frame),'WPStage:OwnershipChanged');
+    count=numel(order);
+    mustFail(@()goToStagePath(app,[1 2],1,frame.ControlGeneration),'WPStage:OwnershipChanged');
+    assert(numel(order)==count); % ownership changes cannot issue a move
     % Cancellation during XY also prevents Z/playback and clears the run lock.
     cancel=true; order={}; run=wpExecuteScanPlan(app,plan,io);
     assert(strcmp(run.Status,'cancelled'));
@@ -136,15 +161,18 @@ function testStageIntegration()
                 s.TargetPosition=e.Payload.Position; s.ActiveMoveID=e.CommandID;
                 s.MotionState='Moving'; s.Settled=false;
                 stage.receive(message('Accepted',e.CommandID));
-                s.Position=s.TargetPosition; s.ActiveMoveID=''; s.MotionState='Idle'; s.Settled=true;
-                r=message('Result',e.CommandID);
-                r.Result=struct('Status','Succeeded','Code','Reached','CompletionQuality',completion);
-                if cancel, app.isCancelled=true; end
-                stage.receive(r);
+                if deferXY, heldXY=e; else, completeXY(e); end
             case 'stop'
                 s.MotionState='Idle'; s.Settled=true; s.ActiveMoveID='';
                 r=message('Result',e.CommandID); r.Result=struct('Status','Succeeded','Code','Stopped'); stage.receive(r);
         end
+    end
+    function completeXY(e)
+        s.Position=s.TargetPosition; s.ActiveMoveID=''; s.MotionState='Idle'; s.Settled=true;
+        r=message('Result',e.CommandID);
+        r.Result=struct('Status','Succeeded','Code','Reached','CompletionQuality',completion);
+        if cancel, app.isCancelled=true; end
+        stage.receive(r);
     end
     function m=message(type,id)
         seq=seq+1;
@@ -153,8 +181,17 @@ function testStageIntegration()
             'Validated',true,'ProtocolVersion',1);
     end
     function z=readZ(), order{end+1}='read'; z=0; end
-    function z=moveZ(z), order{end+1}=['z' num2str(z)]; end
-    function play(points,laser,check)
+    function z=moveZ(z)
+        order{end+1}=['z' num2str(z)];
+        % Completion is withheld until Z dispatch: a sequential XY-then-Z
+        % implementation would block here and fail the test.
+        if ~isempty(heldXY), e=heldXY; heldXY=[]; completeXY(e); end
+    end
+    function actual=awaitZ(token,check)
+        check(); actual=token+double(wrongZ);
+    end
+    function stopZ(), zStops=zStops+1; end
+    function play(points,laser,check,beforeOutput)
         assert(numel(laser)==size(points,1)-1);
         if strcmp(playMode,'displace')
             s.Position=[99 99]; stage.receive(message('Snapshot',''));
@@ -164,6 +201,12 @@ function testStageIntegration()
             delete(app.UIFigure);
         end
         check();
+        beforeOutput();
+        if strcmp(playMode,'stale-during-exposure')
+            stale=message('Snapshot',''); stale.SampleAge_s=21; stage.receive(stale);
+            check(); % temporary stale feedback does not abort buffered exposure
+            stage.receive(message('Snapshot',''));
+        end
         played{end+1}=struct('XY',points,'LaserOn',laser);
         if all(laser), order{end+1}='play-on'; else, order{end+1}='play-masked'; end
     end

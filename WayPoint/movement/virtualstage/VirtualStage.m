@@ -25,6 +25,7 @@ classdef VirtualStage < handle
         HardwareInfo
         Settings
         SettingsRevision
+        ControlGeneration
         UserPosition
         IsConnected
         IsMoving
@@ -109,16 +110,19 @@ classdef VirtualStage < handle
             obj.ConnectID = id;
         end
         function id = disconnect(obj), id = obj.submit('disconnect',struct()); end
-        function id = moveTo(obj,xy)
-            xy = VirtualStage.xy(xy); obj.assertReady();
+        function id = moveTo(obj,xy,expectedGeneration)
+            xy = VirtualStage.xy(xy); obj.service(); obj.assertReady();
+            if nargin>=3 && obj.ControlGeneration~=expectedGeneration
+                error('WPStage:OwnershipChanged','XY control reconnected before the planned move. The run was stopped.');
+            end
             id = obj.submit('moveTo',struct('Position',xy));
         end
         function id = moveBy(obj,delta)
-            delta = VirtualStage.xy(delta); obj.assertReady();
+            delta = VirtualStage.xy(delta); obj.service(); obj.assertReady();
             id = obj.submit('moveBy',struct('Delta',delta));
         end
         function id = jog(obj,delta)
-            delta = VirtualStage.xy(delta); obj.assertReady();
+            delta = VirtualStage.xy(delta); obj.service(); obj.assertReady();
             id = obj.submit('jog',struct('Delta',delta));
         end
         function id = stop(obj), id = obj.submit('stop',struct()); end
@@ -196,6 +200,7 @@ classdef VirtualStage < handle
         function v=get.MotionSource(obj), v=obj.Cache.MotionSource; end
         function v=get.PositionSource(obj), v=obj.Cache.PositionSource; end
         function v=get.CoordinateReferenceID(obj), v=obj.Cache.CoordinateReferenceID; end
+        function v=get.ControlGeneration(obj), v=obj.Cache.ControlGeneration; end
         function v=get.LastSampleTime(obj), v=obj.Cache.LastSampleTime; end
         function v=get.LastHardwareContact(obj), v=obj.Cache.LastHardwareContact; end
         function v=get.LastHeartbeat(obj), v=obj.HeartbeatAt; end
@@ -316,6 +321,7 @@ classdef VirtualStage < handle
                     obj.HeartbeatCounter=-1;
                 end
                 obj.HeartbeatAt=obj.Clock();
+                obj.Cache.ControlGeneration=obj.Cache.ControlGeneration+1;
                 obj.applySnapshot(m);
                 if isvalid(obj), obj.finish(m.CommandID,struct('Status','Succeeded','Code','Connected'),{}); end
                 return;
@@ -403,7 +409,7 @@ classdef VirtualStage < handle
             firstReference=isempty(obj.CoordinateReferenceID);
             fields=fieldnames(m.State);
             % Allow-list: never let worker overwrite MATLAB origin or result ledger.
-            excluded={'ZeroOffset','LastMoveResult','LastHeartbeat','SessionID','SequenceNumber','PositionAge_ms'};
+            excluded={'ZeroOffset','LastMoveResult','LastHeartbeat','SessionID','SequenceNumber','PositionAge_ms','ControlGeneration'};
             for k=1:numel(fields)
                 f=fields{k};
                 if isfield(obj.Cache,f) && ~ismember(f,excluded), obj.Cache.(f)=m.State.(f); end
@@ -465,7 +471,12 @@ classdef VirtualStage < handle
         end
         function checkHealth(obj)
             if strcmp(obj.ConnectionState,'Ready') && (~obj.IsConnected || obj.IsStale)
-                obj.loseConnection('Worker heartbeat or hardware feedback expired.');
+                % Freshness inhibits motion through IsReady. It does not
+                % establish that an otherwise live TCP connection was lost.
+                prev=obj.State;
+                obj.Cache.LastError=struct('Code','FeedbackStale', ...
+                    'Message','Waiting for fresh XY feedback before the next move or exposure.');
+                obj.publish(prev,'',[],{});
             end
         end
         function publish(obj,prev,id,result,extra)
@@ -506,7 +517,7 @@ classdef VirtualStage < handle
                 'MotionSource','Unknown','PositionValid',false,'PositionSource','Unknown', ...
                 'CoordinateReferenceID','','LastSampleTime',NaN,'LastHardwareContact',NaN, ...
                 'LastHeartbeat',-Inf,'ActiveMoveID','','LastMoveResult',[], ...
-                'SessionID','','SequenceNumber',-1,'LimitState',struct('Valid',false), ...
+                'SessionID','','SequenceNumber',-1,'ControlGeneration',0,'LimitState',struct('Valid',false), ...
                 'LastError',[],'ActiveFaults',[],'HardwareInfo',struct(), ...
                 'Settings',struct('PositionStaleTimeout_s',1,'HeartbeatTimeout_s',3), ...
                 'SettingsRevision',0,'SettingsValid',false,'Settled',false);

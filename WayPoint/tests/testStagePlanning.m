@@ -56,6 +56,15 @@ function testStagePlanning()
     clusters=[0 0 10 10;70 0 80 10;300 0 310 10;370 0 380 10];
     [fit,fitInfo]=getStageCoverage(clusters,100,0,'adaptive');
     assert(size(fit,1)==2 && fitInfo.UncoveredArea_um2==0);
+    % Whole-micron stage coordinates are chosen before clipping/localization.
+    for mode={'volume','mosaic'}
+        geometry=[.2 .3 100.2 100.3];
+        if strcmp(mode{1},'volume'), q=getStagePlan(geometry,100,0,'volume');
+        else, q=getStagePlan(geometry,100,0,'mosaic',0); end
+        centers=vertcat(q.Tiles.XY);
+        assert(isequal(centers,round(centers)));
+        getTileRectangles(geometry,centers,100,0); % no lost edge strips after rounding
+    end
     empty=getStagePlan(struct('Z',0,'Rectangles',zeros(0,4)),100,0,'volume');
     assert(isempty(empty.Tiles));
     try,getStageCoverage(sparse,100,100);error('Test:Expected','Invalid overlap accepted');

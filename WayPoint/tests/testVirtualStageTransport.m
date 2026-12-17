@@ -31,6 +31,14 @@ function testVirtualStageTransport(port)
     started=tic;
     while toc(started)<1.2, stage.service(); pause(0.02); end
     assert(stage.IsReady && stage.PositionAge_ms<1000);
+    % A long MATLAB pause while stationary must not discard idle ownership.
+    generation=stage.ControlGeneration; before=stage.Position;
+    pause(3.5); stage.service();
+    assert(~stage.IsReady);
+    waitUntil(@()stage.IsReady,8);
+    assert(stage.ControlGeneration==generation && isequal(stage.Position,before));
+    id=stage.moveBy([1 1]); result=stage.waitForMove(id,5);
+    assert(strcmp(result.Status,'Succeeded'));
     % MATLAB stops servicing its transport: worker must independently stop
     % motion on lease expiry, then reconnect without replaying the move.
     abandoned=stage.moveTo([900 900]);

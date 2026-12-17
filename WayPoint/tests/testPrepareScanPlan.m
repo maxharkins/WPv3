@@ -16,7 +16,17 @@ function testPrepareScanPlan()
     assert(isequal(plan.Execution.Object,source));
     assert(isequal(tile.PathInfo{3}.LaserOn,[true;false]));
     assert(isempty(app.Stage)); % planning performs no hardware access
+    preparedCount=0;
+    io=struct('Prepare',@prepare,'Signature',struct('Test',1));
+    wpPrepareScanPlan(app,@template,io);
+    assert(preparedCount==1 && numel(app.hScanPlan.PreparedWaveforms)==1);
+    assert(isequal(app.hScanPlan.Tiles.PreparedWaveformIDs,[1 1 1]));
+    assert(isequal(app.hScanPlan.Execution.Hardware,io.Signature));
     fprintf('testPrepareScanPlan passed\n');
+    function wave=prepare(xy,mask)
+        preparedCount=preparedCount+1;
+        wave=struct('XY',xy,'Mask',mask);
+    end
 end
 function plan=template(~,~)
     tile=struct('XY',[0 0],'Z',0,'PathsXY_um',{{[0 0;1 0;2 0]}}, ...

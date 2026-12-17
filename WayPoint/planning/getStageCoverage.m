@@ -13,7 +13,15 @@ function [centers, info] = getStageCoverage(rectangles, fieldSize, overlap, layo
     info=struct('Layout',layout,'CandidateCount',0,'TileCount',0,'UncoveredArea_um2',0);
     if isempty(rectangles),return;end
     if strcmp(layout,'adaptive')
-        [centers,stats]=solveStageCover(rectangles,fieldSize-overlap);
+        span=fieldSize-overlap;
+        [centers,stats]=solveStageCover(rectangles,span);
+        if any(centers(:)~=round(centers(:)))
+            assert(span>1,'WPPlan:StageResolution','Field core must exceed the 1 um XY encoder step.');
+            % Reserve half an encoder step on each side before rounding.
+            % Thus every solved core remains inside its rounded physical core.
+            [centers,stats]=solveStageCover(rectangles,span-1);
+        end
+        centers=unique(round(centers),'rows','stable');
         info.CandidateCount=stats(1);info.TargetBinCount=stats(2);
         info.NativeTime_s=stats(3);info.Solver='SetCoveringSolver';
         % Linearithmic ordering, starting at the uppermost leftmost field.
@@ -38,6 +46,20 @@ function [centers, info] = getStageCoverage(rectangles, fieldSize, overlap, layo
             for x=xs
                 index=index+1;centers(index,:)=first+([x y]-1)*pitch;
             end
+        end
+        if any(centers(:)~=round(centers(:)))
+            assert(fieldSize-overlap>1,'WPPlan:StageResolution','Field core must exceed the 1 um XY encoder step.');
+            pitch=fieldSize-overlap-1;
+            count=max(1,ceil(max(0,hi-lo-(fieldSize-1))/pitch)+1);
+            first=(lo+hi)/2-(count-1)*pitch/2;
+            centers=zeros(prod(count),2);index=0;
+            for y=1:count(2)
+                xs=1:count(1); if mod(y,2)==0,xs=fliplr(xs);end
+                for x=xs
+                    index=index+1;centers(index,:)=round(first+([x y]-1)*pitch);
+                end
+            end
+            centers=unique(centers,'rows','stable');
         end
         info.CandidateCount=size(centers,1);
     end

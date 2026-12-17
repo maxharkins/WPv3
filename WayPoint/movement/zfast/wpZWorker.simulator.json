@@ -1,0 +1,7 @@
+{
+  "mode": "simulator",
+  "minSteps": -1000,
+  "maxSteps": 1000,
+  "maxMoveSteps": 500,
+  "settleMs": 20
+}
