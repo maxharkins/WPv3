@@ -46,16 +46,10 @@ function run=wpExecuteScanPlan(app,plan,io)
                 check();
                 xy=tile.PathsXY_um{k};
                 laser=logical(tile.PathInfo{k}.LaserOn(:));
-                % Group by segment state, retaining both endpoints of jumps.
-                edges=[1;find(diff(laser)~=0)+1;numel(laser)+1];
-                for c=1:numel(edges)-1
-                    boundary(); check();
-                    chunk=xy(edges(c):edges(c+1),:);
-                    if isprop(app,'CurrentScanLayerAxes') && ~isempty(app.CurrentScanLayerAxes) && isgraphics(app.CurrentScanLayerAxes)
-                        plot(app.CurrentScanLayerAxes,chunk(:,1),chunk(:,2));
-                    end
-                    io.Play(chunk,laser(edges(c)),@check);
+                if isprop(app,'CurrentScanLayerAxes') && ~isempty(app.CurrentScanLayerAxes) && isgraphics(app.CurrentScanLayerAxes)
+                    plot(app.CurrentScanLayerAxes,xy(:,1),xy(:,2));
                 end
+                io.Play(xy,laser,@check);
                 io.Blank(); run.LayersCompleted=run.LayersCompleted+1;
                 app.ScanStatusLabel.Text=sprintf('Tile %d/%d · layer %d/%d',t,numel(plan.Tiles),k,numel(tile.Z));
             end

@@ -104,7 +104,9 @@ classdef WPStageController < handle
                 stage.ConnectionState,stage.MotionState,p(1),p(2),stale,p(3));
             obj.App.StagePositionLabel.Text=text;
             running=obj.running();
-            obj.App.StartScanButton.Enable=onoff(stage.IsReady && ~running && wpScanPlanMatchesSelection(obj.App));
+            [canStart,startReason]=wpScanStartAvailability(obj.App);
+            obj.App.StartScanButton.Enable=onoff(canStart);
+            obj.App.StartScanButton.Tooltip=startReason;
             obj.App.SliceButton.Enable=onoff(~running);
             obj.App.CancelScanButton.Enable=onoff(running || stage.IsMoving);
             if ~isempty(obj.Panel) && isgraphics(obj.Panel) && isfield(obj.Controls,'Error')

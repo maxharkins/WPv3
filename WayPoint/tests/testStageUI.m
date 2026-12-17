@@ -9,6 +9,7 @@ function testStageUI(port)
     assert(isa(app.Stage,'VirtualStage'));
     assert(all(isnan(app.Stage.Position)) && ~app.Stage.IsReady);
     assert(strcmp(app.StartScanButton.Enable,'off'));
+    assert(contains(app.StartScanButton.Tooltip,'click Slice'));
     controller=getappdata(app.UIFigure,'WPStageController');
     if nargin>0
         app.Config.Stage=struct('Port',port,'Token','waypoint-local-simulator-token');
@@ -17,6 +18,7 @@ function testStageUI(port)
     assert(~isempty(findall(groot,'Type','figure','Name','WayPoint stage')));
     setappdata(app.UIFigure,'WPScanRunning',true); controller.update();
     assert(strcmp(app.StartScanButton.Enable,'off') && strcmp(app.SliceButton.Enable,'off'));
+    assert(contains(app.StartScanButton.Tooltip,'already running'));
     setappdata(app.UIFigure,'WPScanRunning',false);
     if nargin>0
         panel=findall(groot,'Type','figure','Name','WayPoint stage');

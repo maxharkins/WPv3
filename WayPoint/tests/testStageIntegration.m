@@ -3,7 +3,7 @@ function testStageIntegration()
     root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
     app=StageIntegrationTestApp(); cleanup=onCleanup(@()delete(app));
     motor=StageIntegrationTestMotor(); app.hSI=struct('hMotors',motor);
-    stage=VirtualStage(@send,'StartTimer',false);
+    stage=VirtualStage(@send,'StartTimer',false); played={};
     app.Stage=stage; seq=0; order={}; completion='Verified'; cancel=false; playMode='normal'; blanks=0;
     s=VirtualStage.initialState();
     s.Settings=struct('PositionStaleTimeout_s',20,'HeartbeatTimeout_s',20, ...
@@ -31,7 +31,7 @@ function testStageIntegration()
     io=struct('ReadZ',@readZ,'MoveZ',@moveZ,'Play',@play,'Blank',@blank);
     order={}; run=wpExecuteScanPlan(app,plan,io);
     assert(strcmp(run.Status,'completed') && run.LayersCompleted==2);
-    assert(isequal(order,{'read','xy','read','z2','play-on','read','z1','play-on','play-off'}));
+    assert(isequal(order,{'read','xy','read','z2','play-on','read','z1','play-masked'}));
     assert(~getappdata(app.UIFigure,'WPScanRunning'));
     originalSI=app.hSI; app.hSI=struct('acqState','focus');
     mustFail(@()wpScanImageIO(app,struct()),'WPScan:ScanImageBusy');
@@ -81,7 +81,38 @@ function testStageIntegration()
     plan.Execution.Object=source; plan.Execution.ObjectiveId='test';
     app.Config=struct('ObjectiveId','test','Scanning',plan.Execution.Scanning);
     app.hScanPlan=plan;
+    % Slice's preparation entry point stores the mask; Start must consume
+    % exactly that stored layer geometry/mask without splitting it at jumps.
+    sliced=plan; sliced.IsExtrusionTemplate=false;
+    wpPrepareScanPlan(app,@(~,~)sliced);
+    stored=app.hScanPlan; played={}; order={};
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(enabled && contains(reason,'sliced plan'));
+    setappdata(app.UIFigure,'WPScanRunning',true);
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(~enabled && contains(reason,'already running'));
+    setappdata(app.UIFigure,'WPScanRunning',false);
+    app.hScanPlan=[];
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(~enabled && contains(reason,'click Slice'));
+    app.hScanPlan=stored;
+    s.SettingsValid=false; stage.receive(message('Snapshot',''));
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(~enabled && contains(reason,'motion settings'));
+    s.SettingsValid=true; s.ActiveMoveID='pending-test-move'; stage.receive(message('Snapshot',''));
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(~enabled && contains(reason,'pending-test-move'));
+    s.ActiveMoveID=''; stage.receive(message('Snapshot',''));
+    result=startScanMapping(app,io);
+    assert(strcmp(result.Status,'completed') && numel(played)==2);
+    assert(isequaln(app.hScanPlan,stored));
+    assert(isequal(played{1}.XY,stored.Tiles.PathsXY_um{2}));
+    assert(isequal(played{1}.LaserOn,stored.Tiles.PathInfo{2}.LaserOn));
+    assert(isequal(played{2}.XY,stored.Tiles.PathsXY_um{1}));
+    assert(isequal(played{2}.LaserOn,stored.Tiles.PathInfo{1}.LaserOn));
     setappdata(app.ObjectListBox,'WPSelectedObjectID',other.ID);
+    [enabled,reason]=wpScanStartAvailability(app);
+    assert(~enabled && contains(reason,'Select the object'));
     assert(~wpScanPlanMatchesSelection(app));
     mustFail(@()startScanMapping(app),'WPScan:SelectionChanged');
     setappdata(app.ObjectListBox,'WPSelectedObjectID',source.ID);
@@ -123,7 +154,8 @@ function testStageIntegration()
     end
     function z=readZ(), order{end+1}='read'; z=0; end
     function z=moveZ(z), order{end+1}=['z' num2str(z)]; end
-    function play(~,laser,check)
+    function play(points,laser,check)
+        assert(numel(laser)==size(points,1)-1);
         if strcmp(playMode,'displace')
             s.Position=[99 99]; stage.receive(message('Snapshot',''));
         elseif strcmp(playMode,'reconfigure')
@@ -132,7 +164,8 @@ function testStageIntegration()
             delete(app.UIFigure);
         end
         check();
-        if laser, order{end+1}='play-on'; else, order{end+1}='play-off'; end
+        played{end+1}=struct('XY',points,'LaserOn',laser);
+        if all(laser), order{end+1}='play-on'; else, order{end+1}='play-masked'; end
     end
     function blank(), blanks=blanks+1; end
     function service(), calls=calls+1; end

@@ -18,3 +18,10 @@ resources/
 
 # build / export junk
 output.*
+/SI-Premium_2023.0.0_(2023-08-31)_30d238cd06
+/WayPoint/.mesh-tools
+/WayPoint/build/build
+/WayPoint/build
+/WayPoint/stage-service/build
+/WayPoint/stage-service
+/WayPoint/designs
