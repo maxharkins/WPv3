@@ -27,9 +27,15 @@ function io=wpScanImageIO(app,settings,preparing)
     end
     lease=WPScanAOLease({x.hAOControl,y.hAOControl,beam.hAOControl},{x,y,beam},beam);
     z=wpGetZController(app);
-    io=struct('ReadZ',@()z.read(@serviceStage),'MoveZ',@(target)z.begin(target,@serviceStage), ...
+    io=struct('ReadZ',@()z.read(@serviceStage),'MoveZ',@moveZ, ...
         'AwaitZ',@(token,service)z.await(token,service),'StopZ',@()z.stop(), ...
         'Play',@play,'PlayPrepared',@playPrepared,'Close',@()lease.close(),'Blank',@blank);
+    function token=moveZ(target)
+        move=moveZaxis_fast(app.hSI,target,'Type','absolute','Frame','sample', ...
+            'Blocking',false,'QueryBefore',false,'QueryAfter',false, ...
+            'Controller',z,'ServiceFcn',@serviceStage,'Timeout',z.Timeout_s);
+        token=move.Token;
+    end
     function serviceStage()
         app.Stage.service(); drawnow;
         if app.isCancelled || ~isgraphics(app.UIFigure), error('WPStage:Cancelled','Scan cancelled.'); end

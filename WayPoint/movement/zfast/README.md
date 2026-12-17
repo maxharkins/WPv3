@@ -108,3 +108,10 @@ versus tolerance; busy/completion checks report observed and required state or
 command IDs and identify themselves as state checks without a timeout. Worker
 serial and motion deadlines include the elapsed milliseconds and budget.
 Restart ScanImage to reload the adapter and its Z worker after updating.
+
+WayPoint scan-layer moves and manual Z jogs use `moveZaxis_fast` as their public
+motion entry point with `Blocking=false`. Its optional `Controller` argument
+reuses the window's coordinator so returned tokens, arrival checks and stops
+refer to the same command. `ServiceFcn` keeps cancellation and XY servicing
+active during prerequisite reads and optional blocking waits. Scan arrival gates
+remain in place until the separate acquisition-mode setting is implemented.

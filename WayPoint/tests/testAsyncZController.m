@@ -2,6 +2,15 @@ function testAsyncZController()
     root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
     motor=StageIntegrationTestMotor(); z=WPZController(struct('hMotors',motor));
     motor.AutoComplete=false; polls=0;
+    % The public fast-Z entry point dispatches without waiting and keeps the
+    % shared coordinator/token used by scan arrival and cancellation checks.
+    move=moveZaxis_fast(struct('hMotors',motor),4,'Type','absolute', ...
+        'Blocking',false,'Controller',z);
+    assert(motor.Moving && isequal(move.Controller,z));
+    assert(isequal(move.Token,z.ActiveToken) && isnan(move.zAfter));
+    motor.complete();
+    assert(z.await(move.Token)==4);
+
     token=z.begin(5);
     assert(motor.Moving && token.MoveID==motor.SubmittedID);
     assert(z.await(token,@finishAfterTwoPolls)==5 && polls>=2);

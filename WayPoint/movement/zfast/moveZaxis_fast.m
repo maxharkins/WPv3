@@ -20,6 +20,8 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     addParameter(p, 'QueryAfter', false, @isBoolLike);
     addParameter(p, 'Blocking', true, @isBoolLike);
     addParameter(p, 'PollInterval', 0.005, @(x) isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0);
+    addParameter(p, 'Controller', [], @(x) isempty(x) || isa(x,'WPZController'));
+    addParameter(p, 'ServiceFcn', @()[], @(x) isa(x,'function_handle'));
     addParameter(p, 'Timeout', 5, @(x) isnumeric(x) && isscalar(x) && isreal(x) && isfinite(x) && x > 0);
     parse(p, hSI_or_hSICtl, zValue, varargin{:});
 
@@ -33,13 +35,20 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
 
     [~, hMotors, hZMotor] = zaxis_fast_resolve(hSI_or_hSICtl);
 
-    coordinator=WPZController(struct('hMotors',hMotors));
+    service=p.Results.ServiceFcn;
+    coordinator=p.Results.Controller;
+    if isempty(coordinator)
+        coordinator=WPZController(struct('hMotors',hMotors));
+    else
+        assert(isequal(coordinator.Motors,hMotors) && isequal(coordinator.Motor,hZMotor), ...
+            'WPZ:Mapping','moveZaxis_fast controller does not match the ScanImage Z motor.');
+    end
     if zaxis_fast_queryMoving(hZMotor)
         error('moveZaxis_fast:MoveInProgress', ...
             'Z move already in progress. Wait for completion before issuing a new move.');
     end
 
-    zBefore = coordinator.read();
+    zBefore = coordinator.read(service);
     assert(strcmp(frame,'sample'),'WPZ:Frame', ...
         'WayPoint Z moves use the ScanImage sample frame. Use ScanImage directly for raw-axis moves.');
     if strcmp(type, 'relative')
@@ -49,11 +58,11 @@ function out = moveZaxis_fast(hSI_or_hSICtl, zValue, varargin)
     end
 
     tMoveStart = tic;
-    token=coordinator.begin(zTarget);
+    token=coordinator.begin(zTarget,service);
 
     coordinator.Timeout_s=timeout;
     if blocking || queryAfter
-        zAfter = coordinator.await(token);
+        zAfter = coordinator.await(token,service);
         deltaActual = zAfter - zBefore;
     else
         zAfter = NaN;

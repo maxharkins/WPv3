@@ -15,8 +15,8 @@ end
 function jogZ(app,delta)
     app.isCancelled=false;
     z=wpGetZController(app);
-    current=z.read(@service);
-    z.begin(current+delta,@service);
+    moveZaxis_fast(app.hSI,delta,'Type','relative','Blocking',false, ...
+        'Controller',z,'ServiceFcn',@service,'Timeout',z.Timeout_s);
     function service()
         app.Stage.service(); drawnow;
         if ~isvalid(app) || ~isgraphics(app.UIFigure) || app.isCancelled
