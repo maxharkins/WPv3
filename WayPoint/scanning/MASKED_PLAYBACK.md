@@ -91,22 +91,28 @@ A bounded host buffer is refilled while output is running; regeneration is
 disabled so an old layer cannot repeat when the producer falls behind. Different
 waveform IDs share the same retained tasks and channels.
 
-Each group has one finite hardware sample count spanning ALL its layers (not
-one finite task per layer). This stops the group exactly at calibrated beam OFF
-without relying on MATLAB to stop an indefinitely running task on time. On split
-beam/XY devices, XY is padded to match each prepared beam buffer and one final
-beam OFF clock edge latches the group's last XY sample. Task objects are retained
-across groups and tiles; sample count and buffers are reconfigured only while
-beam OFF at those boundaries. They are cleared at scan termination or fault.
+Each group uses continuous, non-regenerating output. Only the current layer and
+calibrated beam-OFF samples enter the queue. The dark samples hold the last XY
+position. Both devices receive equal sample counts; a dark clock edge after each
+layer allows the externally clocked XY device to latch its last sample. After the
+final layer, only dark samples remain queued while MATLAB stops the tasks.
+Task objects are retained across groups and tiles and cleared at scan termination.
 
 The first layer of each tile, larger Z gaps, and resumed output are positioned
 with the beam OFF. XY waits for its specific worker command's Verified result,
 without repeating a settling wait after that result. Z also finishes before the
-boundary starts output. Small subsequent Z steps are dispatched when their next
-buffer is queued and the preceding layer is playing; they do NOT wait for arrival
-and may expose during the small movement. Only one layer of Z command lookahead
-is scheduled. NI upload lookahead may be longer. Software Z dispatch is not a
-hardware-synchronized trigger; lead times are retained in `run.Streams`.
+boundary starts output. Subsequent Z commands are dispatched only after the
+preceding layer finishes, while dark samples are playing. The next waveform is
+queued only after the dispatch call returns. This does not wait for physical Z
+arrival; movement can continue during the next layer. `DarkReserve_s` initially
+provides 250 ms of protection during the blocking dispatch call. The reserve
+then targets measured dispatch consumption plus 25% and 10 ms, with a 20 ms
+floor (`DarkReserveFloor_s`). It grows immediately and shrinks at most 15% per
+transition, within buffer capacity. The learned reserve survives groups and
+resume within the scan. Diagnostics include the next reserve. Any unconsumed dark samples must
+play before the next waveform, so the transition includes that residual. If the
+reserve is exhausted, output fails without queuing the next layer. Diagnostics
+record dispatch duration, actual queued dark samples, and hardware layer offsets.
 
 XY feedback and cached Z readback/age are sampled during output into
 `run.Feedback`; the Z worker also publishes position telemetry during travel.
@@ -116,7 +122,7 @@ underflow remain terminal. No automatic motion replay occurs on reconnect.
 
 Pause stops output, restores calibrated OFF and retains task objects. Resume
 positions the current layer with the beam OFF, then continues from its generated
-sample offset rather than replaying a whole exposed layer. A short calibrated
+sample offset, excluding inserted dark samples, rather than replaying a whole exposed layer. A short calibrated
 OFF hold precedes the remaining samples to reposition the galvos.
 
 Leave the streaming option disabled for fully verified, per-layer execution

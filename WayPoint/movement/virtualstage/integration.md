@@ -87,7 +87,9 @@ testPrepareScanPlan;   % extrusion metadata propagation without hardware
 
 When **Stream small Z steps asynchronously** is enabled, small
 within-tile Z transitions append prepared buffers to one shared-clock output
-segment and dispatch Z without waiting for arrival. Tile changes and larger Z
+segment. Each layer ends before Z dispatch; calibrated dark samples bridge the
+dispatch call, and the next waveform is queued after it returns, without an
+arrival wait. Tile changes and larger Z
 gaps stop at beam OFF and await positioning. XY transfer waits use the specific
 verified worker result, without an additional settling cycle caused by feedback
 jitter. The same NI task objects survive across tile boundaries. See

@@ -1,6 +1,7 @@
 function testScanAOLeaseCleanup()
 % An underrun must not prevent the underlying DAQ task from being cleared.
-    root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
+    root=fileparts(fileparts(mfilename('fullpath')));
+    addpath(fullfile(root,'scanning'),fullfile(root,'tests'));
     events={}; rawFails=false;
     r=struct('reserve',@(~)note('reserve'));
     beam=struct('setPowerFraction',@(~)note('beam off'));

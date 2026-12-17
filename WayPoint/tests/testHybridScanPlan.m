@@ -1,6 +1,8 @@
 function testHybridScanPlan()
 % Actual scan entry/coordinator and VirtualStage with injected stream/worker IO.
-    root=fileparts(fileparts(mfilename('fullpath'))); addpath(genpath(root));
+    root=fileparts(fileparts(mfilename('fullpath')));
+    addpath(fullfile(root,'scanning'),fullfile(root,'tests'),fullfile(root,'movement'), ...
+        fullfile(root,'movement','virtualstage'),fullfile(root,'movement','zfast'));
     app=StageIntegrationTestApp(); guard=onCleanup(@()delete(app));
     seq=0; events={}; moving=false; cancel=false; closeCount=0; stopCount=0; z=0;
     stage=VirtualStage(@send,'StartTimer',false); app.Stage=stage;

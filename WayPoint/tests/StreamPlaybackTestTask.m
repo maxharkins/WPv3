@@ -22,12 +22,14 @@ classdef StreamPlaybackTestTask < handle
         taskName=''
         taskID=[]
         FailClear=false
+        Continuous=false
     end
     methods
         function obj=StreamPlaybackTestTask(name,notify), obj.Name=name; obj.Notify=notify; end
         function createAOVoltageChan(obj,~,~), obj.ChannelCreates=obj.ChannelCreates+1; end
-        function cfgSampClkTiming(obj,rate,~,count,clock)
+        function cfgSampClkTiming(obj,rate,mode,count,clock)
             assert(~obj.Running); obj.Rate=rate; obj.Count=count;
+            obj.Continuous=strcmp(mode,'DAQmx_Val_ContSamps');
             if nargin>=5, obj.Clock=clock; end
         end
         function cfgOutputBuffer(obj,n), assert(~obj.Running); obj.BufferSize=n; end
@@ -50,8 +52,12 @@ classdef StreamPlaybackTestTask < handle
                 case 'bufOutputBufSize', value=obj.BufferSize;
                 case 'writeTotalSampPerChanGenerated'
                     if obj.Running && isempty(obj.Clock)
-                        obj.Generated=min([obj.Count,obj.Written,obj.Generated+obj.Step]);
-                        if ~isempty(obj.Peer), obj.Peer.Generated=min(obj.Peer.Count,max(0,obj.Generated-1)); end
+                        limit=obj.Count; if obj.Continuous, limit=Inf; end
+                        obj.Generated=min([limit,obj.Written,obj.Generated+obj.Step]);
+                        if ~isempty(obj.Peer)
+                            peerLimit=obj.Peer.Count; if obj.Peer.Continuous, peerLimit=Inf; end
+                            obj.Peer.Generated=min(peerLimit,max(0,obj.Generated-1));
+                        end
                     end
                     value=obj.Generated;
                 otherwise, error('Test:Property','Unexpected get %s',name);
@@ -71,7 +77,7 @@ classdef StreamPlaybackTestTask < handle
             assert(obj.Written>=2 && strcmp(obj.Regen,'DAQmx_Val_DoNotAllowRegen'));
             obj.Running=true; obj.Starts=obj.Starts+1; obj.Notify([obj.Name ':start']);
         end
-        function done=isTaskDone(obj), done=obj.Generated>=obj.Count; end
+        function done=isTaskDone(obj), done=~obj.Continuous && obj.Generated>=obj.Count; end
         function stop(obj), obj.Running=false; obj.Notify([obj.Name ':stop']); end
         function abort(obj), obj.Running=false; obj.Notify([obj.Name ':abort']); end
         function clear(obj)

@@ -124,6 +124,11 @@ defaults off. When enabled, small within-tile Z steps dispatch absolute targets 
 arrival/freshness waits between these layers. The independent worker continues
 its motion, limits, deadlines and position telemetry during travel.
 
+Small-step dispatch happens after the preceding waveform finishes, while a
+beam-off null buffer plays. The next waveform is queued only after dispatch
+returns. Remaining queued dark samples add to the gap; physical arrival is
+not awaited. Tasks and their sample clock continue across these transitions.
+
 Tile changes, larger Z gaps and resume are beam-off boundaries. The coordinator
 reads Z for the travel guard, dispatches XY/Z together where applicable, waits
 for the matching verified XY result and Z arrival, then starts the next output

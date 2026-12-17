@@ -1,42 +1,46 @@
 classdef WPScanStream < handle
 % Stream prepared layers with one shared sample clock and persistent NI tasks.
-% A finite hardware count covers the ENTIRE group, never an individual layer:
-% this stops exactly at calibrated OFF, without an unbounded continuous tail.
+% Only the active layer and beam-off holds are queued; Z dispatch gates the next layer.
     properties
         Lease
         TaskFactory=@(name)dabs.ni.daqmx.Task(name)
         ChunkSamples=32768
         BufferSamples=0
+        DarkReserve_s=.25
+        DarkReserveFloor_s=.02
     end
     properties (SetAccess=private)
         SampleRate=[]
         SameDevice=[]
         Devices={}
+        LearnedDarkReserve_s=[]
     end
     methods
         function obj=WPScanStream(lease), obj.Lease=lease; end
         function result=run(obj,waves,service,dispatch)
             assert(~isempty(waves),'WPScan:Stream','No prepared layers to stream.');
             lengths=cellfun(@(w)double(w.N_beam),waves);
-            ends=cumsum(lengths); starts=[0 ends(1:end-1)]; total=ends(end);
-            firstWave=waves{1}; fs=firstWave.Fs_Hz;
+            logicalEnds=cumsum(lengths); first=waves{1}; fs=first.Fs_Hz;
             for k=1:numel(waves)
                 w=waves{k};
-                assert(w.Fs_Hz==fs && strcmp(w.XYDevice,firstWave.XYDevice) && strcmp(w.BeamDevice,firstWave.BeamDevice), ...
-                    'WPScan:StreamConfiguration','All streamed layers must share devices and sample rate.');
+                assert(w.Fs_Hz==fs && strcmp(w.XYDevice,first.XYDevice) && strcmp(w.BeamDevice,first.BeamDevice), ...
+                    'WPScan:StreamConfiguration','All streamed layers must share devices and rate.');
                 assert(numel(w.Beam_V)==w.N_beam && size(w.XY_V,1)==w.N_total && ...
-                    w.N_beam>=w.N_total && w.N_beam-w.N_total<=1 && w.N_beam>=2, ...
+                    w.N_beam>=w.N_total && w.N_beam-w.N_total<=1 && w.N_total>=1 && w.N_beam>=2, ...
                     'WPScan:StreamBuffer','Invalid prepared voltage buffer.');
-                assert(w.Beam_V(end)==firstWave.Beam_V(end) && ~w.LaserOn(end), ...
-                    'WPScan:StreamBlank','Each prepared layer must end at calibrated beam OFF.');
+                assert(w.Beam_V(end)==first.Beam_V(end) && ~w.LaserOn(end), ...
+                    'WPScan:StreamBlank','Each layer must end at calibrated beam OFF.');
             end
-            obj.configure(firstWave,total);
+            reserve_s=obj.DarkReserve_s;
+            validateattributes(reserve_s,{'numeric'},{'scalar','positive','finite'});
+            validateattributes(obj.DarkReserveFloor_s,{'numeric'},{'scalar','positive','finite'});
+            if ~isempty(obj.LearnedDarkReserve_s), reserve_s=obj.LearnedDarkReserve_s; end
+            obj.configure(first,sum(lengths));
             tasks=obj.Lease.Tasks; master=tasks{1}; same=obj.SameDevice;
-            if ~same, slave=tasks{2}; end
-            masterTotal=total+double(~same);
+            reserve=max(2,ceil(max(reserve_s,obj.DarkReserveFloor_s)*fs));
             capacity=double(obj.BufferSamples);
             if capacity==0, capacity=max(65536,min(2097152,ceil(fs*2))); end
-            capacity=max(2,capacity);
+            capacity=max(capacity,reserve+2*obj.ChunkSamples+4);
             for k=1:numel(tasks)
                 tasks{k}.cfgOutputBuffer(capacity);
                 tasks{k}.set('writeRegenMode','DAQmx_Val_DoNotAllowRegen');
@@ -44,150 +48,167 @@ classdef WPScanStream < handle
                 tasks{k}.set('writeOffset',0);
                 tasks{k}.control('DAQmx_Val_Task_Commit');
             end
-            written=0; generated=0; dispatched=1; running=false; started=tic;
-            reported=0; previousObserved_s=0;
-            result=struct('Paused',false,'Generated',0,'LayerEnds',ends, ...
-                'DispatchLead_s',nan(1,numel(waves)), ...
-                'DispatchStartOffset_s',nan(1,numel(waves)), ...
-                'DispatchEndOffset_s',nan(1,numel(waves)), ...
-                'DispatchCall_s',nan(1,numel(waves)),'Duration_s',total/fs);
+            starts=nan(size(lengths)); ends=starts; starts(1)=0; ends(1)=lengths(1);
+            active=1; written=0; generated=0; running=false; started=tic;
+            layerObservedStart=0;
+            result=struct('Paused',false,'Generated',0,'LayerEnds',logicalEnds, ...
+                'DispatchLead_s',nan(size(lengths)), ...
+                'DispatchStartOffset_s',nan(size(lengths)), ...
+                'DispatchEndOffset_s',nan(size(lengths)), ...
+                'DispatchCall_s',nan(size(lengths)), ...
+                'DarkSamples',zeros(size(lengths)), ...
+                'DarkReserve_s',nan(size(lengths)), ...
+                'NextDarkReserve_s',nan(size(lengths)), ...
+                'Duration_s',sum(lengths)/fs);
             try
-                % Bounded prefill; the remaining data is uploaded during output.
-                while written<min(capacity,masterTotal)
-                    service(); upload(min([obj.ChunkSamples,capacity-written,masterTotal-written]));
+                % Only this layer and calibrated OFF may enter the queue.
+                while written<min(capacity,ends(active)+reserve)
+                    service(); fill();
                 end
-                if ~same, slave.start(); end
+                if ~same, tasks{2}.start(); end
                 master.start(); running=true; started=tic;
                 while true
                     service();
-                    generated=double(master.get('writeTotalSampPerChanGenerated'));
-                    observed_s=toc(started);
-                    assert(isfinite(generated) && generated>=0,'WPScan:StreamCounter','Invalid generated-sample count.');
-                    % Upload into free driver-buffer space, never block waiting for it.
-                    if written<masterTotal
-                        room=double(master.get('writeSpaceAvail'));
-                        if ~same && written<total, room=min(room,double(slave.get('writeSpaceAvail'))); end
-                        amount=min([obj.ChunkSamples,room,masterTotal-written]);
-                        if amount>0, upload(amount); end
+                    generated=counter();
+                    if isnan(layerObservedStart) && generated>=starts(active)
+                        layerObservedStart=toc(started)-(generated-starts(active))/fs;
                     end
-                    % At most one layer of command lookahead; buffer lookahead
-                    % may be longer. No Z arrival/readback wait occurs here.
-                    while dispatched<numel(waves) && generated>=starts(dispatched) && written>starts(dispatched+1)
-                        next=dispatched+1;
-                        assert(generated<ends(next),'WPScan:ZDispatchLate','Software servicing missed an entire layer before its Z dispatch.');
-                        beforeDispatch=double(master.get('writeTotalSampPerChanGenerated'));
+                    fill(); % Give hardware priority over diagnostics.
+                    if generated>=ends(active)+double(~same)
+                        observed=toc(started);
+                        if active==numel(waves)
+                            reportLayer(active,observed-layerObservedStart);
+                            break;
+                        end
+                        % Replenish only dark samples before blocking in dispatch.
+                        % No next-layer samples are queued until dispatch returns.
+                        generated=counter();
+                        fillDarkTo(generated+reserve+2);
+                        before=counter();
+                        available=written-before;
+                        if available<reserve, continue; end
                         dispatchClock=tic;
-                        dispatch(next);
-                        result.DispatchCall_s(next)=toc(dispatchClock);
-                        afterDispatch=double(master.get('writeTotalSampPerChanGenerated'));
-                        result.DispatchStartOffset_s(next)=(beforeDispatch-starts(next))/fs;
-                        result.DispatchEndOffset_s(next)=(afterDispatch-starts(next))/fs;
-                        result.DispatchLead_s(next)=(starts(next)-generated)/fs;
-                        w=waves{next};
-                        if isfield(w,'TimingTile') && isfield(w,'TimingLayer') && isfield(w,'TimingZ_um')
-                            fprintf(['Tile %d, layer %d (Z %.3f um): Z dispatch call %.6f s; ' ...
-                                'sample offsets before/after call %+.6f / %+.6f s relative to layer start (negative = before)\n'], ...
-                                w.TimingTile,w.TimingLayer,w.TimingZ_um,result.DispatchCall_s(next), ...
-                                result.DispatchStartOffset_s(next),result.DispatchEndOffset_s(next));
+                        usedReserve=reserve;
+                        dispatch(active+1);
+                        call_s=toc(dispatchClock);
+                        after=counter();
+                        assert(after<written,'WPScan:DarkReserveExhausted', ...
+                            'Z dispatch exhausted the dark reserve; next layer was not queued.');
+                        oldEnd=ends(active); oldActive=active;
+                        active=active+1; starts(active)=written; ends(active)=written+lengths(active);
+                        result.DarkSamples(active)=starts(active)-oldEnd;
+                        result.DispatchCall_s(active)=call_s;
+                        result.DispatchStartOffset_s(active)=(before-starts(active))/fs;
+                        result.DispatchEndOffset_s(active)=(after-starts(active))/fs;
+                        result.DispatchLead_s(active)=(starts(active)-after)/fs;
+                        % Grow immediately for slower calls; shrink at most 15%
+                        % per transition. Include hardware-observed consumption
+                        % and retain the estimate across groups/resume.
+                        consumed_s=max(call_s,(after-before)/fs);
+                        target_s=max([obj.DarkReserveFloor_s,1.25*consumed_s+.01,.85*usedReserve/fs]);
+                        reserve=min(capacity-2,max(2,ceil(target_s*fs)));
+                        obj.LearnedDarkReserve_s=reserve/fs;
+                        result.DarkReserve_s(active)=usedReserve/fs;
+                        result.NextDarkReserve_s(active)=reserve/fs;
+                        fill(); % Queue next waveform before printing.
+                        reportLayer(oldActive,observed-layerObservedStart);
+                        layerObservedStart=NaN;
+                        w=waves{active};
+                        if isfield(w,'TimingTile')
+                            fprintf(['Tile %d, layer %d (Z %.3f um): Z dispatch %.6f s; ' ...
+                                'queued dark gap %.6f s; remaining dark at return %.6f s; next reserve %.6f s\n'], ...
+                                w.TimingTile,w.TimingLayer,w.TimingZ_um,call_s, ...
+                                result.DarkSamples(active)/fs,(starts(active)-after)/fs,reserve/fs);
                         end
-                        dispatched=next;
                     end
-                    % Observation times include MATLAB polling latency; they are
-                    % not hardware timestamps and can span multiple boundaries.
-                    firstReported=reported+1;
-                    lastObserved=find(ends<=generated,1,'last');
-                    while reported<numel(waves) && generated>=ends(reported+1)
-                        reported=reported+1; w=waves{reported};
-                        if isfield(w,'TimingTile') && isfield(w,'TimingLayer') && isfield(w,'TimingZ_um')
-                            if lastObserved>firstReported
-                                fprintf(['Tile %d, layer %d (Z %.3f um): expected %.6f s, ' ...
-                                    'actual interval unavailable (multiple boundaries observed together)\n'], ...
-                                    w.TimingTile,w.TimingLayer,w.TimingZ_um,lengths(reported)/fs);
-                            else
-                                fprintf(['Tile %d, layer %d (Z %.3f um): expected %.6f s, ' ...
-                                    'observed boundary interval %.6f s (MATLAB polling)\n'], ...
-                                    w.TimingTile,w.TimingLayer,w.TimingZ_um,lengths(reported)/fs,observed_s-previousObserved_s);
-                            end
-                        end
-                        previousObserved_s=observed_s;
+                    if isnan(layerObservedStart) && generated>=starts(active)
+                        layerObservedStart=toc(started)-(generated-starts(active))/fs;
                     end
-                    if master.isTaskDone()
-                        assert(written==masterTotal && generated>=masterTotal, ...
-                            'WPScan:StreamIncomplete','DAQ stopped before the planned stream completed.');
-                        if ~same
-                            assert(slave.isTaskDone(),'WPScan:StreamClock','XY consumer did not receive the final clock edge.');
-                        end
-                        break;
-                    end
-                    if toc(started)>masterTotal/fs+5
-                        error('WPScan:DAQTimeout','Stream timed out: generated %g of %g samples.',generated,masterTotal);
+                    master.isTaskDone(); % Surface DAQ underruns even in continuous mode.
+                    if toc(started)>(sum(lengths)+sum(result.DarkSamples))/fs+30
+                        error('WPScan:DAQTimeout','Stream exceeded its playback and transition allowance.');
                     end
                     pause(.001);
                 end
-                obj.Lease.Completed=true;
+                % Only OFF samples follow the final layer, so software stop
+                % latency cannot replay exposure. Stop clock before consumer.
                 for k=1:numel(tasks), tasks{k}.stop(); end
-                result.Generated=total;
+                obj.Lease.Completed=true; result.Generated=sum(lengths);
             catch err
                 if strcmp(err.identifier,'WPScan:Paused')
-                    % Keep task objects while restoring the normal calibrated
-                    % OFF output during pause. Resume rebuilds only the buffer.
-                    if running, generated=max(generated,double(master.get('writeTotalSampPerChanGenerated'))); end
+                    if running, generated=max(generated,counter()); end
                     for k=1:numel(tasks), tasks{k}.stop(); end
-                    if running, generated=max(generated,double(master.get('writeTotalSampPerChanGenerated'))); end
-                    result.Generated=min(total,generated); result.Paused=true;
+                    if running, generated=max(generated,counter()); end
+                    % Exclude inserted dark samples from the resume offset.
+                    result.Generated=progress(generated); result.Paused=true;
                     obj.Lease.suspend();
                 else
-                    rethrow(err); % The owning scan's cleanup clears/blank outputs.
+                    for k=1:numel(tasks), try, tasks{k}.abort(); catch, end, end
+                    rethrow(err);
                 end
             end
+            result.HardwareLayerStarts=starts; result.HardwareLayerEnds=ends;
             result.Elapsed_s=toc(started);
-            function upload(n)
-                first=written+1; last=written+n;
-                [xy,beam]=samples(first,last);
-                if same
-                    count=master.writeAnalogData([xy beam],0,false);
-                    verifyWrite(master,count,n,'AO');
-                else
-                    slaveLast=min(last,total);
-                    if first<=slaveLast
-                        count=slave.writeAnalogData(xy(1:slaveLast-first+1,:),0,false);
-                        verifyWrite(slave,count,slaveLast-first+1,'XY');
+            function n=counter()
+                n=double(master.get('writeTotalSampPerChanGenerated'));
+                assert(isscalar(n) && isfinite(n) && n>=0,'WPScan:StreamCounter','Invalid sample count.');
+            end
+            function n=progress(at)
+                n=0;
+                for q=1:numel(lengths)
+                    if isfinite(starts(q)), n=n+min(lengths(q),max(0,at-starts(q))); end
+                end
+            end
+            function room=space()
+                room=double(master.get('writeSpaceAvail'));
+                if ~same, room=min(room,double(tasks{2}.get('writeSpaceAvail'))); end
+            end
+            function fill()
+                w=waves{active};
+                if written<ends(active)
+                    n=min([obj.ChunkSamples,space(),ends(active)-written]);
+                    if n>0
+                        src=(written-starts(active)+1):(written-starts(active)+n);
+                        upload(w.XY_V(min(src,w.N_total),:),w.Beam_V(src));
                     end
-                    count=master.writeAnalogData(beam,0,false);
-                    verifyWrite(master,count,n,'beam');
+                else
+                    fillDarkTo(ends(active)+reserve);
+                end
+            end
+            function fillDarkTo(target)
+                w=waves{active};
+                n=min([max(0,target-written),space()]);
+                if n>0
+                    upload(repmat(w.XY_V(end,:),n,1),repmat(first.Beam_V(end),n,1));
+                end
+            end
+            function upload(xy,beam)
+                n=numel(beam);
+                if same
+                    count=master.writeAnalogData([xy beam(:)],0,false);
+                    verify(master,count,n);
+                else
+                    count=tasks{2}.writeAnalogData(xy,0,false); verify(tasks{2},count,n);
+                    count=master.writeAnalogData(beam(:),0,false); verify(master,count,n);
                 end
                 if written==0
                     for q=1:numel(tasks), tasks{q}.set('writeRelativeTo','DAQmx_Val_CurrWritePos'); end
                 end
-                written=last;
+                written=written+n;
             end
-            function verifyWrite(task,count,expected,label)
-                if isequal(double(count),double(expected)), return; end
-                % Some ScanImage DAQ wrappers return zero despite a complete
-                % write. Accept it only if the DAQ's independent write cursor
-                % confirms the exact expected end position.
+            function verify(task,count,n)
+                if isequal(double(count),double(n)), return; end
                 try, position=double(task.get('writeCurrWritePos')); catch, position=NaN; end
-                if isscalar(position) && position==written+expected, return; end
-                error('WPScan:StreamWrite', ...
-                    ['Incomplete %s buffer upload: requested %d samples/channel, returned %s; ' ...
-                     'offset %d, running %d, configured capacity %d; DAQ write position %s, available space %s, actual capacity %s.'], ...
-                    label,expected,mat2str(count),written,running,capacity,mat2str(position), ...
-                    diagnostic(task,'writeSpaceAvail'),diagnostic(task,'bufOutputBufSize'));
+                assert(isscalar(position) && position==written+n,'WPScan:StreamWrite', ...
+                    'Incomplete upload: requested %d samples, returned %s.',n,mat2str(count));
             end
-            function value=diagnostic(task,name)
-                try, value=mat2str(task.get(name)); catch, value='unavailable'; end
-            end
-            function [xy,beam]=samples(first,last)
-                xy=zeros(last-first+1,2); beam=repmat(firstWave.Beam_V(end),last-first+1,1);
-                at=first;
-                while at<=min(last,total)
-                    layer=find(ends>=at,1); w=waves{layer}; finish=min(last,ends(layer));
-                    source=(at:finish)-starts(layer); destination=(at:finish)-first+1;
-                    beam(destination)=w.Beam_V(source);
-                    xy(destination,:)=w.XY_V(min(source,w.N_total),:);
-                    at=finish+1;
+            function reportLayer(index,elapsed)
+                w=waves{index};
+                if isfield(w,'TimingTile')
+                    fprintf(['Tile %d, layer %d (Z %.3f um): expected %.6f s, ' ...
+                        'observed playback %.6f s (MATLAB polling)\n'], ...
+                        w.TimingTile,w.TimingLayer,w.TimingZ_um,lengths(index)/fs,elapsed);
                 end
-                if last>total, xy(end,:)=waves{end}.XY_V(end,:); end
             end
         end
         function configure(obj,wave,total)
@@ -212,11 +233,11 @@ classdef WPScanStream < handle
             assert(obj.SampleRate==wave.Fs_Hz && isequal(obj.Devices,{wave.XYDevice,wave.BeamDevice}), ...
                 'WPScan:StreamConfiguration','Cannot change output devices/rate during a scan.');
             master=lease.Tasks{1};
-            master.cfgSampClkTiming(wave.Fs_Hz,'DAQmx_Val_FiniteSamps',total+double(~same));
+            master.cfgSampClkTiming(wave.Fs_Hz,'DAQmx_Val_ContSamps',total+double(~same));
             assert(abs(master.get('sampClkRate')-wave.Fs_Hz)<=1e-9*wave.Fs_Hz, ...
                 'WPScan:ClockRate','DAQ coerced the prepared sample rate.');
             if ~same
-                lease.Tasks{2}.cfgSampClkTiming(wave.Fs_Hz,'DAQmx_Val_FiniteSamps',total,wave.SampleClockSource);
+                lease.Tasks{2}.cfgSampClkTiming(wave.Fs_Hz,'DAQmx_Val_ContSamps',total,wave.SampleClockSource);
             end
             lease.Completed=false;
         end
