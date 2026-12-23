@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <limits>
+#include <memory>
 
 namespace waypoint {
 
@@ -13,6 +14,7 @@ enum class EventType {
 };
 enum class SampleType { Hold, GalvoMove, Layer, LayerEnd, RecoveryMarker, StopMarker };
 enum class Result { Completed, Paused, Cancelled };
+enum class Control { Continue, Pause, Cancel, FinishLayer };
 
 struct Event {
     EventType type{};
@@ -36,6 +38,16 @@ struct Options {
     std::vector<Stall> stalls;
     std::uint64_t stopTick = std::numeric_limits<std::uint64_t>::max();
     bool cancel = false;
+    std::uint64_t firstLayer = 0;
+    std::function<Control(std::uint64_t)> control;
+    struct Stage {
+        virtual ~Stage() = default;
+        virtual void move(bool xy, const std::array<double, 3>& target,
+                          std::uint64_t tick, std::uint64_t xyTicks, std::uint64_t zTicks) = 0;
+        virtual std::pair<bool, bool> confirmation(std::uint64_t tick) = 0;
+        virtual void stop() = 0;
+    };
+    std::shared_ptr<Stage> stage;
 };
 
 struct Summary {

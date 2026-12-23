@@ -14,6 +14,39 @@ ctest --test-dir /tmp/waypoint-scan-sim --output-on-failure
 
 The trace shows every accepted and clocked frame with an absolute sample index, layer, attempt, and output values. A frame is the smallest write in this fake FIFO. The read-ahead pool prepares frames in larger, reusable blocks, which can span the rest of the current layer and future layers. Use `--help` for injected storage stalls, pause, cancel and the optional machine profile. Use `--validate-only` to parse and index without simulating output.
 
+## Run as two processes on macOS
+
+Run these in separate terminals after building.
+
+```sh
+/tmp/waypoint-scan-sim/StageController
+/tmp/waypoint-scan-sim/ScanController WayPoint/native/scancontroller/fixtures/two_layers.wpjob --trace
+```
+
+The stage server listens on loopback port 48321. The scan process claims motion ownership on a persistent connection. It sends XYZ on initial positioning or a tile change and Z only within a tile. Move IDs correlate the simulated confirmations. An independent client can send `POSITION\n` to read the stage directly or `JOG x y z\n` when no scan client owns it. Closing the scan connection releases ownership. These are simulation commands in device units.
+
+The fake clock advances stage motion through request/reply messages. The standalone `wp_scan_sim` command remains available for in-process tests.
+
+## Run WayPoint with the simulation
+
+Start `StageController` as above. In MATLAB, from the repository root:
+
+```matlab
+addpath(genpath('WayPoint'))
+app = wpStartSimulated('/tmp/waypoint-scan-sim');
+```
+
+Import and select an object, then click **Slice**. WayPoint saves the finished path and beam mask to a temporary simulation job. **Start** launches `ScanController` with that job. **Pause** waits for the fake blank tail before stopping the simulated clock. **Resume** restores the full XYZ target and restarts the interrupted layer. **Cancel** ends the job, including while paused. The app polls XYZ on its own TCP connection to `StageController`, so position feedback remains available when no scan is running. Small jobs can complete quickly. Pass a slower fake clock rate as the third argument to `wpStartSimulated` to exercise the buttons.
+
+In this mode, a Java child-process pipe carries scan commands and status, and a separate loopback TCP connection carries stage positions. It requires no ScanImage session. Native Windows and hardware adapters are separate from this demonstration.
+
+With a fresh stage process running on the stated port, the MATLAB integration test is:
+
+```matlab
+addpath('WayPoint/tests')
+testSimulatedScanUI('/tmp/waypoint-scan-sim',48321)
+```
+
 ## Job input
 
 The checked-in two-layer fixture is synthetic. It represents the outputs of the current WayPoint planner and includes a travel segment shorter than one sample. Its text format is an adapter input for the simulator. The existing planner and its save path are unchanged.
@@ -42,12 +75,12 @@ The built-in profile uses a synthetic coordinate frame. `--machine fixtures/synt
 
 | Item | Available evidence | Still needed from microscope PC |
 | --- | --- | --- |
-| ScanImage profile | `SIEnv.m` names `WayPoint MDFs/MP2000_2023_RapidZ.m`, `MaxHarkins.usr` and `MaxHarkins.cfg`. Local copies of the older `MP2000_2023.m` are available. | The active files and resolved runtime calibration. |
+| ScanImage profile | The supplied `MP2000_2023_RapidZ.m` maps motor axes as `[1 2 3]` with scales `[1 1 -1]`. ScanImage's X and Y motor resources are simulated, and its Z resource is `waypointz.Scientifica`. It agrees with the DAQ output assignments below. | `MaxHarkins.usr`, `MaxHarkins.cfg` and resolved runtime calibration. |
 | X/Y galvo channels | Historical profile lists `Dev1/AO0` and `Dev1/AO1`, with feedback on `Dev2/AI10` and `Dev2/AI11`. Prior [playback notes](../../scanning/MASKED_PLAYBACK.md) mention a PCI-6110. | Actual board models, serial identities, assignments, galvo limits and usable feedback. |
 | Pockels channel and clock | Historical profile lists `Dev2/AO1` and Dev2 as the auxiliary clock board. Prior playback used `/Dev2/ao/SampleClock` as the Dev1 AO clock. | Active channel, clock terminal and physical route. |
 | Beam calibration | Historical profile lists 0–1.15 V, no beam feedback channel and an empty modulation LUT. `wpScanImageIO.m` takes beam lead and calibration from the live ScanImage objects. | Resolved minimum and exposure voltages or LUT, limits, lead and blanking guard. |
 | XY stage | [VirtualStage contract](../../movement/VirtualStage-contract.md) defines controller µm as user position plus the captured zero offset. | Device and adapter identity, readback semantics, travel limits and current coordinate reference. |
-| Z stage | [Z worker notes](../../movement/zfast/README.md) specify commissioned COM8 and ScanImage's mapped sample frame. The historical MDF lists COM18 and predates this setup. | Verify active controller identity, port, raw steps, axis direction and scale, offset, limits and settling policy. |
+| Z stage | [Z worker notes](../../movement/zfast/README.md) specify commissioned COM8 and ScanImage's mapped sample frame. The RapidZ MDF leaves the Scientifica Z section empty. The COM7 and COM4 entries belong to PMT controllers. | The file referenced by `WAYPOINT_Z_CONFIG`, controller identity, raw steps per µm, offset, limits and settling policy. |
 | Galvo calibration | `wpScanImageIO.m` takes the objective transform plus scanner LUTs and voltage limits from runtime objects. The historical MDF lists 0.5 V per optical degree for both mirrors. | Resolved mapping from tile-local µm to command voltages, allowable travel and slew, and measured settling. |
 
 ## What the simulator tests

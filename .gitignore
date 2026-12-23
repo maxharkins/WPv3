@@ -15,6 +15,7 @@ resources/
 *.stl
 *.csv
 *.txt
+!/WayPoint/native/scancontroller/CMakeLists.txt
 
 # build / export junk
 output.*

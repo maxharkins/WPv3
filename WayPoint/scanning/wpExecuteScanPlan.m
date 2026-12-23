@@ -6,7 +6,6 @@ function run=wpExecuteScanPlan(app,plan,io)
     end
     validatePlan(plan);
     openLoop=isfield(plan.Execution.Scanning,'OpenLoopMotion') && plan.Execution.Scanning.OpenLoopMotion;
-    openLoop = true;
     mosaic=isfield(plan,'AcquisitionKind') && strcmp(plan.AcquisitionKind,'mosaic');
     app.isCancelled=false; app.isPaused=false;
     stage=wpRequireStage(app); wpWaitForStageReady(app);

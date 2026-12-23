@@ -1,4 +1,12 @@
 #include "simulation.hpp"
+#ifdef WP_STAGE_LINK
+#include "stage_link.hpp"
+#include <poll.h>
+#include <unistd.h>
+#include <cerrno>
+#include <chrono>
+#include <thread>
+#endif
 
 #include <charconv>
 #include <iomanip>
@@ -16,6 +24,90 @@ std::uint64_t number(std::string_view value) {
     return result;
 }
 
+#ifdef WP_STAGE_LINK
+class CommandPipe {
+public:
+    std::string next(int waitMilliseconds) {
+        if (pending_.find('\n') == std::string::npos && !closed_) {
+            pollfd input{STDIN_FILENO, POLLIN, 0};
+            const int ready = poll(&input, 1, waitMilliseconds);
+            if (ready < 0 && errno != EINTR) throw std::runtime_error("Cannot read scan commands");
+            if (ready > 0) {
+                char bytes[256];
+                const auto count = read(STDIN_FILENO, bytes, sizeof(bytes));
+                if (count == 0) closed_ = true;
+                else if (count > 0) pending_.append(bytes, static_cast<std::size_t>(count));
+                else if (errno != EINTR) throw std::runtime_error("Scan command pipe failed");
+                if (pending_.size() > 4096) throw std::runtime_error("Scan command queue is too large");
+            }
+        }
+        const auto end = pending_.find('\n');
+        if (end == std::string::npos) return closed_ ? "DISCONNECT" : "";
+        const auto command = pending_.substr(0, end);
+        pending_.erase(0, end + 1);
+        return command;
+    }
+private:
+    std::string pending_;
+    bool closed_{};
+};
+
+void interactive(waypoint::Job& job, waypoint::Options options, unsigned stagePort, unsigned clockHz) {
+    using namespace waypoint;
+    using Clock = std::chrono::steady_clock;
+    CommandPipe commands;
+    bool disconnected = false;
+    for (;;) {
+        options.stage = connectStage(stagePort);
+        const auto began = Clock::now();
+        options.control = [&](std::uint64_t tick) {
+            // Fake output is paced so the UI can exercise pause and cancel.
+            if (tick % 8 != 0) return disconnected ? Control::FinishLayer : Control::Continue;
+            std::this_thread::sleep_until(began + std::chrono::microseconds(tick * 1'000'000 / clockHz));
+            const auto command = commands.next(0);
+            if (command == "CANCEL") return Control::Cancel;
+            if (command == "PAUSE") return Control::Pause;
+            if (command == "DISCONNECT") disconnected = true;
+            return disconnected ? Control::FinishLayer : Control::Continue;
+        };
+        const auto result = simulate(job, options, [&](const Event& event) {
+            switch (event.type) {
+            case EventType::Released:
+                std::cout << "STATUS Running layer " << event.layer + 1 << '/' << job.layers() << std::endl;
+                break;
+            case EventType::Shortage:
+                std::cout << "STATUS Recovering layer " << event.layer + 1 << ": " << event.detail << std::endl;
+                break;
+            default:
+                break;
+            }
+        });
+        options.stage.reset();
+        if (result.result != Result::Paused) {
+            std::cout << (result.result == Result::Completed ? "STATUS Completed" : "STATUS Cancelled") << std::endl;
+            return;
+        }
+        if (result.resumeLayer == job.layers()) {
+            std::cout << "STATUS Completed" << std::endl;
+            return;
+        }
+        std::cout << "STATUS Paused at layer " << result.resumeLayer + 1 << std::endl;
+        if (disconnected) return;
+        for (;;) {
+            const auto command = commands.next(50);
+            if (command == "RESUME") break;
+            if (command == "DISCONNECT") return;
+            if (command == "CANCEL") {
+                std::cout << "STATUS Cancelled" << std::endl;
+                return;
+            }
+        }
+        options.firstLayer = result.resumeLayer;
+        std::cout << "STATUS Resuming" << std::endl;
+    }
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -24,6 +116,9 @@ int main(int argc, char** argv) {
         std::cout << "Usage: wp_scan_sim JOB [--machine PROFILE] [--trace] [--validate-only]\n"
                      "  [--fifo FRAMES] [--block FRAMES] [--pool BLOCKS] [--z-ticks N]\n"
                      "  [--galvo-ticks N] [--stall FROM UNTIL] [--pause TICK | --cancel TICK]\n";
+#ifdef WP_STAGE_LINK
+        std::cout << "  [--stage-port PORT] [--interactive] [--clock-hz HZ]\n";
+#endif
         return argc < 2 ? 1 : 0;
     }
 
@@ -31,6 +126,11 @@ int main(int argc, char** argv) {
         Machine machine = Machine::simulated();
         Options options;
         bool trace = false, validate = false;
+#ifdef WP_STAGE_LINK
+        unsigned stagePort = 48321;
+        unsigned clockHz = 1000;
+        bool liveCommands = false;
+#endif
         for (int i = 2; i < argc; ++i) {
             const std::string_view option(argv[i]);
             const auto next = [&]() -> const char* {
@@ -45,6 +145,18 @@ int main(int argc, char** argv) {
             else if (option == "--pool") options.poolBlocks = number(next());
             else if (option == "--z-ticks") options.zTicks = number(next());
             else if (option == "--galvo-ticks") options.galvoTicks = number(next());
+#ifdef WP_STAGE_LINK
+            else if (option == "--stage-port") {
+                const auto port = number(next());
+                if (!port || port > 65535) throw std::invalid_argument("Invalid stage port");
+                stagePort = static_cast<unsigned>(port);
+            } else if (option == "--interactive") liveCommands = true;
+            else if (option == "--clock-hz") {
+                const auto rate = number(next());
+                if (!rate || rate > 100'000) throw std::invalid_argument("Invalid fake clock rate");
+                clockHz = static_cast<unsigned>(rate);
+            }
+#endif
             else if (option == "--stall") {
                 const auto start = number(next());
                 options.stalls.push_back({start, number(next())});
@@ -60,6 +172,13 @@ int main(int argc, char** argv) {
             std::cout << "Validated " << job.layers() << " layers\n";
             return 0;
         }
+#ifdef WP_STAGE_LINK
+        if (liveCommands) {
+            interactive(job, options, stagePort, clockHz);
+            return 0;
+        }
+        options.stage = connectStage(stagePort);
+#endif
         Trace report;
         if (trace) {
             std::cout << std::setprecision(17);

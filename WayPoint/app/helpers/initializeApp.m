@@ -3,9 +3,14 @@ function initializeApp(hWP)
     calibrationRoot = fullfile(fileparts(fileparts(fileparts(mfilename('fullpath')))), 'calibration');
     addpath(fullfile(calibrationRoot, 'objectives'), fullfile(calibrationRoot, 'pockels'), fullfile(calibrationRoot, 'stage'));
 
-    % setup with ScanImage handles
-    hWP.hSI    = evalin('base', 'hSI');
-    hWP.hSICtl = evalin('base', 'hSICtl');
+    simulation = [];
+    if isappdata(groot,'WPSimulationStartup')
+        simulation = getappdata(groot,'WPSimulationStartup');
+    end
+    if isempty(simulation)
+        hWP.hSI    = evalin('base', 'hSI');
+        hWP.hSICtl = evalin('base', 'hSICtl');
+    end
 
     hWP.Config = getConfig();
     profile = wpObjectiveProfile();
@@ -29,7 +34,17 @@ function initializeApp(hWP)
 
     setupMosaicControls(hWP);
 
-    setupVirtualStage(hWP)
+    if isempty(simulation)
+        setupVirtualStage(hWP)
+    else
+        hWP.PowerCalibrationPushTool.Enable='off';
+        hWP.DrawMosaicButton.Enable='off';
+        hWP.GrabMosaicButton.Enable='off';
+        controller=WPSimulatedScanUI(hWP,simulation);
+        setappdata(hWP.UIFigure,'WPSimulatedScanUI',controller);
+        listener=addlistener(hWP.UIFigure,'ObjectBeingDestroyed',@(~,~)delete(controller));
+        setappdata(hWP.UIFigure,'WPSimulatedScanCleanup',listener);
+    end
 end
 
 function cfg = getConfig()

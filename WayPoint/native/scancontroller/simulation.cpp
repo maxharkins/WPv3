@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace waypoint {
@@ -80,14 +81,32 @@ class Scan {
 public:
     Scan(Job& job, const Options& options, Trace trace)
         : job_(job), options_(options), trace_(std::move(trace)), ready_(job, options),
-          fifo_(options.fifoFrames), target_(job.layer(0)),
-          queued_(job.machine().output(target_.start, false)) {
+          fifo_(options.fifoFrames), target_(job.layer(options.firstLayer)),
+          queued_(job.machine().output(target_.start, false)), layer_(options.firstLayer) {
         summary_.poolBytes = ready_.bytes();
+        summary_.completedLayers = layer_;
+        ready_.reset(layer_);
         beginMove(true);
     }
 
     Summary run() {
         for (; tick_ < options_.maximumTicks; ++tick_) {
+            if (options_.control) {
+                switch (options_.control(tick_)) {
+                case Control::Cancel:
+                    if (state_ == State::Stopping) summary_.result = Result::Cancelled;
+                    else stop(Result::Cancelled);
+                    break;
+                case Control::Pause:
+                    if (state_ != State::Stopping) stop(Result::Paused);
+                    break;
+                case Control::FinishLayer:
+                    finishLayer_ = true;
+                    if (state_ == State::Positioning || state_ == State::Recovering) stop(Result::Paused);
+                    break;
+                case Control::Continue: break;
+                }
+            }
             if (tick_ == options_.stopTick && state_ != State::Stopping)
                 stop(options_.cancel ? Result::Cancelled : Result::Paused);
             if (state_ != State::Stopping && state_ != State::Recovering && !stalled())
@@ -118,7 +137,7 @@ private:
     std::size_t head_{}, used_{}, blankGuardWritten_{};
     Point galvoFrom_, galvoTo_;
     bool needsXY_{}, xyConfirmed_{}, zConfirmed_{}, galvoRampClocked_{}, galvosSettled_{};
-    bool markerWritten_{}, exposureQueued_{}, stageStopping_{};
+    bool markerWritten_{}, exposureQueued_{}, stageStopping_{}, finishLayer_{};
 
     void emit(EventType type, const char* detail = nullptr) const {
         if (!trace_) return;
@@ -148,16 +167,25 @@ private:
         galvoWritten_ = 0;
         galvoFrom_ = queued_.galvo;
         galvoTo_ = job_.machine().output(target_.start, false).galvo;
+        if (options_.stage) {
+            std::array<double, 3> target{};
+            for (std::size_t axis = xy ? 0 : 2; axis < 3; ++axis)
+                target[axis] = job_.machine().stage[axis].convert(target_.target[axis]);
+            options_.stage->move(xy, target, tick_, options_.xyTicks, options_.zTicks);
+        }
         emit(xy ? EventType::MoveXYZ : EventType::MoveZ);
     }
 
     void confirmPositioning() {
         if (state_ != State::Positioning) return;
-        if (needsXY_ && !xyConfirmed_ && tick_ >= xyAt_) {
+        auto [xyReady, zReady] = std::pair{tick_ >= xyAt_, tick_ >= zAt_};
+        if (options_.stage && (!xyConfirmed_ || !zConfirmed_))
+            std::tie(xyReady, zReady) = options_.stage->confirmation(tick_);
+        if (needsXY_ && !xyConfirmed_ && xyReady) {
             xyConfirmed_ = true;
             emit(EventType::XYConfirmed);
         }
-        if (!zConfirmed_ && tick_ >= zAt_) {
+        if (!zConfirmed_ && zReady) {
             zConfirmed_ = true;
             emit(EventType::ZConfirmed);
         }
@@ -247,6 +275,7 @@ private:
 
     void stop(Result result) {
         stageStopping_ = state_ == State::Positioning && (!zConfirmed_ || !xyConfirmed_);
+        if (stageStopping_ && options_.stage) options_.stage->stop();
         stoppedAt_ = tick_ + 1; // Fake stage stop acknowledgement.
         state_ = State::Stopping;
         summary_.result = result;
@@ -277,6 +306,8 @@ private:
             if (state_ == State::Stopping) break;
             if (layer_ + 1 == job_.layers()) {
                 stop(Result::Completed);
+            } else if (finishLayer_) {
+                stop(Result::Paused);
             } else {
                 const Layer next = job_.layer(++layer_);
                 const bool xy = next.tile != target_.tile;
