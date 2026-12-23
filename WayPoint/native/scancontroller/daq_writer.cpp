@@ -14,7 +14,7 @@ struct DaqWriter::Impl {
     const std::size_t capacity;
     std::mutex mutex;
     std::condition_variable wake;
-    struct Command { enum Type { Release, Blank, Stop } type; AttemptID attempt{}; };
+    struct Command { enum Type { Release, Position, Blank, Stop } type; AttemptID attempt{}; Point target{}; std::size_t ramp{}, settle{}; };
     std::deque<Command> commands;
     std::deque<std::shared_ptr<const DaqBlock>> blocks;
     std::deque<DaqNotice> notices;
@@ -51,6 +51,9 @@ struct DaqWriter::Impl {
             AttemptID attempt{};
             std::uint64_t expected=0, layerBoundary=0, blankBoundary=0;
             std::size_t offset=0, guardRemaining=0;
+            std::uint64_t positionBoundary=0;
+            std::size_t rampTotal=0, rampDone=0, settleRemaining=0;
+            Point rampFrom{}, rampTo{};
             bool permitted=false, exposed=false, stopping=false;
             std::shared_ptr<const DaqBlock> current;
             while (output.committed()<reserve) {
@@ -68,12 +71,18 @@ struct DaqWriter::Impl {
                 }
                 for (const auto& c:pending) {
                     if (c.type==Command::Release) {
-                        if (stopping || blankBoundary || guardRemaining || layerBoundary)
+                        if (stopping || blankBoundary || guardRemaining || layerBoundary || positionBoundary || rampTotal || settleRemaining)
                             throw std::runtime_error("Release arrived before a physical boundary was resolved");
                         output.release(c.attempt); attempt=c.attempt;
                         permitted=true; exposed=false; expected=0;
+                    } else if (c.type==Command::Position) {
+                        if (stopping || permitted || blankBoundary || guardRemaining || layerBoundary || positionBoundary || rampTotal || settleRemaining)
+                            throw std::runtime_error("Galvo positioning requires blank idle output");
+                        rampFrom=hold.front().galvo; rampTo=c.target;
+                        rampTotal=c.ramp; rampDone=0; settleRemaining=c.settle;
                     } else {
                         output.revoke(); permitted=false; current.reset(); offset=0;
+                        rampTotal=settleRemaining=0; positionBoundary=0;
                         // Preserve a fully submitted layer's end marker while
                         // draining pause/cancel; it may still finish physically.
                         blankBoundary=0;
@@ -100,6 +109,11 @@ struct DaqWriter::Impl {
                     revoked=false;
                     emit({DaqNotice::BlankReached,attempt,blankBoundary,{}}); blankBoundary=0;
                 }
+                if (positionBoundary && played>=positionBoundary) {
+                    const auto boundary=positionBoundary; positionBoundary=0;
+                    revoked=false;
+                    emit({DaqNotice::GalvosSettled,attempt,boundary,{}});
+                }
                 const auto backlog=output.committed()-played;
                 if (backlog<reserve) {
                     auto count=std::min<std::size_t>(hold.size(),reserve-backlog);
@@ -113,7 +127,25 @@ struct DaqWriter::Impl {
                     if (current && revoked) {
                         output.revoke(); permitted=false; current.reset(); offset=0;
                     }
-                    if (current) {
+                    if (!current && rampTotal) {
+                        count=std::min(count,rampTotal-rampDone);
+                        for (std::size_t i=0;i<count;++i) {
+                            const double fraction=static_cast<double>(rampDone+i+1)/rampTotal;
+                            hold[i].galvo={rampFrom.x+(rampTo.x-rampFrom.x)*fraction,
+                                           rampFrom.y+(rampTo.y-rampFrom.y)*fraction};
+                        }
+                        output.write(hold.data(),count,{});
+                        rampDone+=count;
+                        if (rampDone==rampTotal) {
+                            rampTotal=0;
+                            for (auto& frame:hold) frame.galvo=rampTo;
+                        }
+                    } else if (!current && settleRemaining) {
+                        count=std::min(count,settleRemaining);
+                        const auto end=output.write(hold.data(),count,{});
+                        settleRemaining-=count;
+                        if (!settleRemaining) positionBoundary=end;
+                    } else if (current) {
                         count=std::min(count,current->frames.size()-offset);
                         const auto end=output.write(current->frames.data()+offset,count,attempt);
                         for (std::size_t i=0;i<count;++i) exposed=exposed||current->frames[offset+i].exposure;
@@ -157,6 +189,7 @@ struct DaqWriter::Impl {
 };
 DaqWriter::DaqWriter(DaqConfiguration c,Factory f,std::size_t n) : impl_(std::make_unique<Impl>(std::move(c),std::move(f),n)) {}
 DaqWriter::~DaqWriter()=default;
+std::size_t DaqWriter::maximumBlockFrames() const { return impl_->config.maximumWriteFrames; }
 bool DaqWriter::enqueue(std::shared_ptr<const DaqBlock> block) {
     if (!block || block->frames.empty() || block->frames.size()>impl_->config.maximumWriteFrames)
         throw std::invalid_argument("Invalid prepared DAQ block");
@@ -164,7 +197,17 @@ bool DaqWriter::enqueue(std::shared_ptr<const DaqBlock> block) {
     if (impl_->done || impl_->blocks.size()>=impl_->capacity) return false;
     impl_->blocks.push_back(std::move(block)); impl_->wake.notify_all(); return true;
 }
+void DaqWriter::discardPrepared() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->blocks.clear();
+}
 void DaqWriter::release(AttemptID a) { impl_->command({Impl::Command::Release,a}); }
+void DaqWriter::position(Point target,std::size_t rampFrames,std::size_t settleFrames) {
+    if (!rampFrames || !settleFrames || rampFrames>10000000 || settleFrames>10000000)
+        throw std::invalid_argument("Invalid galvo positioning duration");
+    Impl::Command c{Impl::Command::Position}; c.target=target; c.ramp=rampFrames; c.settle=settleFrames;
+    impl_->command(c);
+}
 void DaqWriter::blank() { impl_->command({Impl::Command::Blank,{}}); }
 void DaqWriter::stop() { impl_->command({Impl::Command::Stop,{}}); }
 bool DaqWriter::notice(DaqNotice& result) {

@@ -69,6 +69,23 @@ int main() {
         output.stopAfterBlank(guard);
         check(fake->stopped && !fake->minimum,"Verified stop used the uncertain emergency path");
 
+        // Equal voltages retain the exposure mask and attempt/blank-tail rules.
+        {
+            auto zeroConfig=configuration(); zeroConfig.machine.beamExposure=0;
+            auto zeroBackend=std::make_unique<Fake>(); auto* zeroDevice=zeroBackend.get();
+            DaqOutput zero(std::move(zeroBackend)); zero.arm(zeroConfig);
+            const Frame zeroExposure{{0,0},0,true};
+            zero.write(&blank,1,a); zero.start();
+            rejects([&]{zero.write(&zeroExposure,1,a);});
+            zero.release(a); zero.write(&zeroExposure,1,a); zero.revoke();
+            rejects([&]{zero.write(&zeroExposure,1,a);});
+            zero.write(&blank,1,a); const auto zeroGuard=zero.write(&blank,1,a);
+            rejects([&]{zero.stopAfterBlank(zeroGuard);});
+            zeroDevice->edges=zeroGuard+zeroConfig.measuredOutputLagFrames;
+            zero.stopAfterBlank(zeroGuard);
+            check(zeroDevice->stopped,"Zero-power output did not stop after its guard");
+        }
+
         for (int fault=0;fault<4;++fault) {
             auto failed=std::make_unique<Fake>(); auto* device=failed.get();
             auto limits=configuration(); limits.clockTimeoutMilliseconds=1;
@@ -100,6 +117,8 @@ int main() {
             throw std::runtime_error("Output thread notice timed out");
         };
         await(DaqNotice::Armed);
+        writer.position({.5,-.25},12,4);
+        await(DaqNotice::GalvosSettled);
         auto block=std::make_shared<DaqBlock>(); block->attempt=a; block->last=true;
         block->frames={powered,blank,blank,blank};
         check(writer.enqueue(block),"Threaded output queue rejected a bounded block");

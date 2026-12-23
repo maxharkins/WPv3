@@ -40,7 +40,9 @@ def run():
         while not owner.ready() and time.monotonic()<deadline:
             owner.poll(); time.sleep(.01)
         identity=dict(v=1,session=owner.session,reference=owner.reference,run="test")
+        assert owner.request('manual',dict(v=1,op='position'))['manualAllowed']
         assert owner.request("scan",dict(identity,op="claim"))["ok"]
+        assert not owner.request('manual',dict(v=1,op='position'))['manualAllowed']
         invalid=dict(identity,op="move",move=1,layer=0,attempt=1,axes="xyz",x=10,y=20,z=999)
         assert not owner.request("scan",invalid)["ok"]
         assert owner.dispatch==0 and owner.current is None,"Known invalid Z dispatched XY first"
@@ -55,9 +57,17 @@ def run():
         assert owner.request("scan",dict(identity,op="release"))["ok"]
         owner.disconnect("scan")
         assert not owner.fault,"Released connection faulted the stage"
+        assert owner.request('manual',dict(v=1,op='position'))['manualAllowed']
+        assert owner.request('manual',dict(identity,op='jog',axes='xyz',x=0,y=0,z=0))['ok']
+        assert not owner.request('manual',dict(v=1,op='position'))['manualAllowed']
+        deadline=time.monotonic()+3
+        while not all(owner.settled()) and time.monotonic()<deadline:
+            owner.poll(); time.sleep(.01)
+        assert all(owner.settled())
         assert owner.request("other",dict(identity,op="claim"))["ok"]
         owner.disconnect("other")
         assert owner.fault,"Unresolved scan ownership loss was silently released"
+        assert not owner.request('manual',dict(v=1,op='position'))['manualAllowed']
         print("Standalone stage owner: matching confirmations, manual authority and abandoned-owner fault passed")
     finally:
         owner.close()

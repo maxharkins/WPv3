@@ -86,7 +86,7 @@ struct DaqBlock {
     std::vector<Frame> frames;
 };
 struct DaqNotice {
-    enum Type { Armed, LayerCompleted, BlankReached, Shortage, Stopped, Fault } type;
+    enum Type { Armed, LayerCompleted, BlankReached, GalvosSettled, Shortage, Stopped, Fault } type;
     AttemptID attempt{};
     std::uint64_t boundary{};
     std::string detail;
@@ -100,10 +100,13 @@ public:
     ~DaqWriter();
     DaqWriter(const DaqWriter&) = delete;
     bool enqueue(std::shared_ptr<const DaqBlock> block);
+    void discardPrepared();
     void release(AttemptID attempt);
+    void position(Point target, std::size_t rampFrames, std::size_t settleFrames);
     void blank();
     void stop();
     bool notice(DaqNotice& result);
+    std::size_t maximumBlockFrames() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

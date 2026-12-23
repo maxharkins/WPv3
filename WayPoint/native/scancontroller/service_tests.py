@@ -42,14 +42,14 @@ def wait_for(client, predicate, timeout=8):
     raise AssertionError(f"Timed out: {state}")
 
 
-def run(build):
+def run(build, integrated=False):
     suffix = ".exe" if (build / "ScanController.exe").exists() else ""
     stage_port, scan_port = free_port(), free_port()
     processes, clients = [], []
     try:
         for name, args, port in (
             ("StageController", [str(stage_port)], stage_port),
-            ("ScanController", ["--serve", str(scan_port), "--stage-port", str(stage_port), "--clock-hz", "1000"], scan_port),
+            ("ScanController", ["--serve-integrated" if integrated else "--serve", str(scan_port), "--stage-port", str(stage_port), "--clock-hz", "1000"], scan_port),
         ):
             process = subprocess.Popen([str(build / (name + suffix)), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             processes.append(process)
@@ -160,4 +160,6 @@ def run(build):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("build", type=Path)
-    run(parser.parse_args().build.resolve())
+    parser.add_argument("--integrated", action="store_true")
+    arguments=parser.parse_args()
+    run(arguments.build.resolve(), arguments.integrated)

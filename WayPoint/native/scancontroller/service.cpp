@@ -2,22 +2,90 @@
 #include "control_json.hpp"
 #include "net.hpp"
 #include "stage_link.hpp"
+#include "sequencer.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <iostream>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
 #include <mutex>
 #include <sstream>
 #include <thread>
 
 namespace waypoint {
+HardwareServiceConfiguration loadHardwareServiceConfiguration(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open hardware service configuration");
+    std::string text;
+    char byte;
+    while (input.get(byte)) {
+        if (text.size() >= 16384) throw std::runtime_error("Hardware service configuration too large");
+        text += byte;
+    }
+    const auto fields=parseControl(text);
+    const std::set<std::string> keys={"v","machine","stageReference","xySerial","beamSerial","xyModel","beamModel",
+        "witnessCounter","witnessTerminal","measuredOutputLagFrames","clockRouteVerified","outputTimingVerified",
+        "minimumVerified","crashBehaviorVerified","maximumWriteFrames","bufferFrames","clockTimeoutMilliseconds",
+        "rampFrames","queuedBlocks"};
+    for (const auto& field:fields) if (!keys.count(field.first)) throw std::runtime_error("Unknown hardware configuration field: "+field.first);
+    if (numberField(fields,"v")!=1) throw std::runtime_error("Unsupported hardware configuration version");
+    HardwareServiceConfiguration result;
+    auto& c=result.daq;
+    c.machine=Machine::load(path.parent_path()/std::filesystem::u8path(stringField(fields,"machine")));
+    result.stageReference=stringField(fields,"stageReference");
+    if (result.stageReference.empty() || c.machine.frame!=result.stageReference || c.machine.frame=="simulation")
+        throw std::runtime_error("Hardware job frame must match the commissioned stage reference");
+    c.xySerial=stringField(fields,"xySerial"); c.beamSerial=stringField(fields,"beamSerial");
+    c.xyModel=stringField(fields,"xyModel"); c.beamModel=stringField(fields,"beamModel");
+    c.witnessCounter=stringField(fields,"witnessCounter"); c.witnessTerminal=stringField(fields,"witnessTerminal");
+    if (c.xySerial.empty() || c.beamSerial.empty() || c.xyModel.empty() || c.beamModel.empty() || c.witnessCounter.empty() || c.witnessTerminal.empty())
+        throw std::runtime_error("Incomplete hardware identity or clock witness");
+    c.clockRouteVerified=boolField(fields,"clockRouteVerified"); c.outputTimingVerified=boolField(fields,"outputTimingVerified");
+    c.minimumVerified=boolField(fields,"minimumVerified"); c.crashBehaviorVerified=boolField(fields,"crashBehaviorVerified");
+    if (!c.clockRouteVerified || !c.outputTimingVerified || !c.minimumVerified || !c.crashBehaviorVerified)
+        throw std::runtime_error("Hardware commissioning is incomplete");
+    c.measuredOutputLagFrames=numberField(fields,"measuredOutputLagFrames");
+    c.maximumWriteFrames=numberField(fields,"maximumWriteFrames"); c.bufferFrames=numberField(fields,"bufferFrames");
+    const auto timeout=numberField(fields,"clockTimeoutMilliseconds");
+    if (!timeout || timeout>5000) throw std::runtime_error("Invalid hardware clock timeout");
+    c.clockTimeoutMilliseconds=static_cast<unsigned>(timeout);
+    result.rampFrames=numberField(fields,"rampFrames"); result.queuedBlocks=numberField(fields,"queuedBlocks");
+    if (!c.maximumWriteFrames || c.maximumWriteFrames>1048576 || c.bufferFrames<2*c.maximumWriteFrames ||
+        c.bufferFrames>16777216 || c.measuredOutputLagFrames>=c.bufferFrames/4 ||
+        !result.rampFrames || result.rampFrames>10000000 || !result.queuedBlocks || result.queuedBlocks>4096 ||
+        result.queuedBlocks*c.maximumWriteFrames*sizeof(Frame)>3ULL*1024*1024*1024)
+        throw std::runtime_error("Invalid hardware buffering or galvo ramp configuration");
+    return result;
+}
 namespace {
 using Clock = std::chrono::steady_clock;
+class SimulatedDaq final : public DaqBackend {
+    unsigned rate_;
+    std::uint64_t accepted_{};
+    Clock::time_point start_;
+public:
+    explicit SimulatedDaq(unsigned rate):rate_(rate) {}
+    void arm(const DaqConfiguration&) override {}
+    std::pair<std::size_t,std::size_t> write(const Frame*,std::size_t n) override { accepted_+=n; return {n,n}; }
+    void start() override { start_=Clock::now(); }
+    std::uint64_t clockEdges() override {
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start_).count();
+        return std::min(accepted_,static_cast<std::uint64_t>(us)*rate_/1000000);
+    }
+    void checkHealthy() override {}
+    void stop() override {}
+    void emergencyMinimum() noexcept override {}
+};
 struct Warning { std::uint64_t sequence, layer; unsigned attempt; std::string detail; };
 class Service {
     unsigned stagePort_, clockHz_;
+    bool integrated_;
+    const std::optional<HardwareServiceConfiguration> hardware_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::thread worker_;
@@ -35,7 +103,7 @@ class Service {
     }
     std::string snapshot() const {
         std::ostringstream out;
-        out << "\"mode\":\"simulation\",\"session\":" << jsonString(session_)
+        out << "\"mode\":" << jsonString(hardware_ ? "hardware" : "simulation") << ",\"session\":" << jsonString(session_)
             << ",\"state\":" << jsonString(state_) << ",\"run\":" << run_
             << ",\"job\":" << jsonString(path_) << ",\"layer\":" << layer_
             << ",\"layers\":" << total_ << ",\"completed\":" << completed_
@@ -64,7 +132,7 @@ class Service {
                 path = path_;
             }
             try {
-                Job job(std::filesystem::u8path(path), Machine::simulated());
+                Job job(std::filesystem::u8path(path), hardware_ ? hardware_->daq.machine : Machine::simulated());
                 Options options;
                 options.blockFrames = 4096;
                 options.poolBlocks = 64;
@@ -89,18 +157,18 @@ class Service {
                         }
                         state_ = "Positioning";
                     }
-                    options.stage = connectStage(stagePort_);
+                    options.stage = hardware_ ? connectStage(stagePort_,"hardware",hardware_->stageReference) : connectStage(stagePort_);
                     const auto began = Clock::now();
                     options.control = [&](std::uint64_t tick) {
                         // Only the fake clock is paced; production DAQ must use measured hardware progress.
-                        if (tick % 8 == 0)
+                        if (!hardware_ && tick % 8 == 0)
                             std::this_thread::sleep_until(began + std::chrono::microseconds(tick * 1'000'000 / clockHz_));
                         std::lock_guard<std::mutex> lock(mutex_);
                         if (shutdown_) return Control::Cancel;
                         if (control_ != Control::Continue) return control_;
                         return lost_ ? Control::FinishLayer : Control::Continue;
                     };
-                    const auto result = simulate(job, options, [&](const Event& event) {
+                    const auto report = [&](const Event& event) {
                         std::lock_guard<std::mutex> lock(mutex_);
                         layer_ = event.layer;
                         attempt_ = event.attempt;
@@ -116,7 +184,23 @@ class Service {
                             break;
                         default: break;
                         }
-                    });
+                    };
+                    Summary result;
+                    if (integrated_) {
+                        DaqConfiguration config=hardware_ ? hardware_->daq : DaqConfiguration{};
+                        config.machine=job.machine(); config.rate=job.settings().rate;
+                        if (!hardware_) { config.maximumWriteFrames=256; config.bufferFrames=1024; }
+                        config.blankGuardFrames=job.settings().settle;
+                        DaqWriter::Factory factory=hardware_ ? DaqWriter::Factory([] { return makeNidaqBackend(); }) :
+                            DaqWriter::Factory([this]{return std::make_unique<SimulatedDaq>(clockHz_);});
+                        DaqWriter writer(config,factory,hardware_ ? hardware_->queuedBlocks : 32);
+                        ExecutionOptions execution;
+                        if (hardware_) execution.rampFrames=hardware_->rampFrames;
+                        execution.run=run_; execution.firstLayer=options.firstLayer;
+                        execution.firstAttempt=options.firstAttempt; execution.trace=report;
+                        execution.control=[&] { return options.control(0); };
+                        result=execute(job,*options.stage,writer,execution);
+                    } else result=simulate(job, options, report);
                     // A paused service stays alive; the stage process retains its device session.
                     options.stage->release();
                     options.stage.reset();
@@ -147,7 +231,7 @@ class Service {
     }
 public:
     std::atomic<unsigned> clients{0};
-    Service(unsigned stagePort, unsigned clockHz) : stagePort_(stagePort), clockHz_(clockHz) {
+    Service(unsigned stagePort, unsigned clockHz, bool integrated, const HardwareServiceConfiguration* hardware) : stagePort_(stagePort), clockHz_(clockHz), integrated_(integrated || hardware), hardware_(hardware ? std::optional<HardwareServiceConfiguration>(*hardware) : std::nullopt) {
         worker_ = std::thread([this] { work(); });
     }
     ~Service() {
@@ -232,12 +316,12 @@ public:
     }
 };
 }
-int serveScan(unsigned port, unsigned stagePort, unsigned clockHz) {
+int serveScan(unsigned port, unsigned stagePort, unsigned clockHz, bool integrated, const HardwareServiceConfiguration* hardware) {
     if (!clockHz || clockHz > 100000) throw std::runtime_error("Invalid simulation clock rate");
     net::Socket listener(net::listen(port));
-    auto service = std::make_shared<Service>(stagePort, clockHz);
+    auto service = std::make_shared<Service>(stagePort, clockHz, integrated, hardware);
     std::uint64_t nextClient = 0;
-    std::cout << "SIMULATION scan control listening on 127.0.0.1:" << port << std::endl;
+    std::cout << (hardware ? "HARDWARE" : "SIMULATION") << " scan control listening on 127.0.0.1:" << port << std::endl;
     for (;;) {
         const auto client = accept(listener.fd, nullptr, nullptr);
         if (client == net::invalid) throw std::runtime_error("Scan accept failed");

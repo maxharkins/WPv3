@@ -8,9 +8,9 @@ WayPoint should run arbitrary microscope scans with ScanImage closed. MATLAB pla
 
 Windows builds, persistent simulated scan/stage processes, versioned bounded control messages, correlated stage confirmations, reconnect/pause/resume behavior, a bounded preparation thread, MATLAB TCP client/UI, and graphics-free representative-plan geometry export are implemented. The representative 160-layer job completes in offline simulation. See [README.md](README.md) for commands and validation.
 
-The dedicated DAQ writer/ledger and direct NI-DAQmx adapter are implemented and compile against this PC's installed headers. The combined standalone stage owner and isolated XY/Z adapters are implemented and tested with simulated devices. The installed NI bindings load successfully without creating tasks. These modules are not yet connected to the scan sequencer: the runnable scan service still simulates output.
+The dedicated DAQ writer/ledger and direct NI-DAQmx adapter are connected through the bounded sequencer. Explicit hardware service mode connects to the independent stage owner, validates commissioned machine inputs and owns the NI writer. The standalone stage owner and isolated XY/Z adapters are tested with simulated devices. Installed NI bindings load successfully without creating tasks.
 
-Remaining work includes that integration, a calibrated immutable machine/job manifest, hardware-mode UI and physical fault/timing tests. The operator captured the live numeric session with `wpCaptureControllerMachine(hWP)`. It resolves Z to controller µm = 14510.88 − sample Z µm, but XY was disconnected and supplies no valid coordinate reference. Physical blanking, clock alignment, slew/settling and crash behavior are still unverified. See the README for the precise module status and input blockers.
+Hardware-mode MATLAB startup, saved-job export, explicit client mode selection, coordinate display transforms and manual stage controls are connected. Configuration preparation binds a valid captured coordinate transform and commissioning evidence to the live stage reference. Physical blanking, clock alignment, slew/settling and crash behavior remain unverified. See the README for current captures, startup commands and commissioning requirements.
 
 ## In scope
 

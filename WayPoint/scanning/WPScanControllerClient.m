@@ -11,6 +11,7 @@ classdef WPScanControllerClient < handle
         Poll=[]
         Port
         Closing=false
+        ExpectedMode='simulation'
         Outstanding=0
         PendingSequence=[]
         Requested=[]
@@ -19,7 +20,10 @@ classdef WPScanControllerClient < handle
         StateChanged
     end
     methods
-        function obj=WPScanControllerClient(port)
+        function obj=WPScanControllerClient(port,expectedMode)
+            if nargin>=2
+                obj.ExpectedMode=validatestring(expectedMode,{'simulation','hardware'});
+            end
             obj.Port=port;
             obj.Poll=timer('ExecutionMode','fixedSpacing','Period',.2,'BusyMode','drop', ...
                 'TimerFcn',@(~,~)obj.poll());
@@ -104,8 +108,8 @@ classdef WPScanControllerClient < handle
                     obj.Pending=false;
                     error('WPScan:Rejected','%s',reply.error);
                 end
-                if ~isfield(reply,'mode') || ~strcmp(reply.mode,'simulation')
-                    error('WPScan:Mode','This client has only been commissioned for simulation.');
+                if ~isfield(reply,'mode') || ~strcmp(reply.mode,obj.ExpectedMode)
+                    error('WPScan:Mode','Expected a %s scan controller.',obj.ExpectedMode);
                 end
                 obj.Snapshot=reply;
                 if isfield(reply,'seq') && isequal(reply.seq,obj.PendingSequence)

@@ -16,6 +16,7 @@
 #endif
 
 #include <charconv>
+#include <optional>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -143,32 +144,47 @@ int main(int argc, char** argv) {
         std::cout << "  [--stage-port PORT] [--interactive] [--clock-hz HZ]\n";
         std::cout << "  ScanController --serve PORT [--stage-port PORT] [--clock-hz HZ]\n"
                      "  ScanController --daq-driver-check (load bindings only; no tasks)\n"
-                     "  All executable output backends currently simulate hardware.\n";
+                     "  Hardware service: --serve-hardware PORT --hardware-config FILE [--stage-port PORT].\n";
 #endif
         return argc < 2 ? 1 : 0;
     }
 
     try {
 #ifdef WP_STAGE_LINK
+        if (argc == 3 && std::string_view(argv[1]) == "--validate-hardware-config") {
+            loadHardwareServiceConfiguration(std::filesystem::u8path(argv[2]));
+            std::cout << "Hardware configuration parsed. No devices contacted.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--daq-driver-check") {
             auto backend = makeNidaqBackend();
             std::cout << "NI-DAQmx bindings loaded. No tasks created or outputs commanded.\n";
             return 0;
         }
-        if (std::string_view(argv[1]) == "--serve") {
+        if (std::string_view(argv[1]) == "--serve" || std::string_view(argv[1]) == "--serve-integrated" || std::string_view(argv[1]) == "--serve-hardware") {
+            const bool integrated=std::string_view(argv[1])=="--serve-integrated";
+            const bool hardware=std::string_view(argv[1])=="--serve-hardware";
+            std::optional<HardwareServiceConfiguration> hardwareConfig;
             unsigned port = 48322, stage = 48321, rate = 1000;
             for (int i = 1; i < argc; i += 2) {
                 if (i + 1 >= argc) throw std::invalid_argument("Missing service option value");
-                const auto value = number(argv[i + 1]);
                 const std::string_view key(argv[i]);
+                if (key=="--hardware-config") {
+                    if (!hardware || hardwareConfig) throw std::invalid_argument("Unexpected hardware configuration");
+                    hardwareConfig=loadHardwareServiceConfiguration(std::filesystem::u8path(argv[i+1]));
+                    continue;
+                }
+                if (hardware && key=="--clock-hz") throw std::invalid_argument("Hardware uses the measured DAQ clock");
+                const auto value = number(argv[i + 1]);
                 if (!value || value > (key == "--clock-hz" ? 100000 : 65535))
                     throw std::invalid_argument("Invalid service option value");
-                if (key == "--serve") port = static_cast<unsigned>(value);
+                if (key == "--serve" || key == "--serve-integrated" || key == "--serve-hardware") port = static_cast<unsigned>(value);
                 else if (key == "--stage-port") stage = static_cast<unsigned>(value);
                 else if (key == "--clock-hz") rate = static_cast<unsigned>(value);
                 else throw std::invalid_argument("Unknown service option");
             }
-            return serveScan(port, stage, rate);
+            if (hardware && !hardwareConfig) throw std::invalid_argument("Hardware service requires --hardware-config");
+            return serveScan(port, stage, rate, integrated, hardwareConfig ? &*hardwareConfig : nullptr);
         }
 #endif
         Machine machine = Machine::simulated();

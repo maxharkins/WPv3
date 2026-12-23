@@ -161,8 +161,7 @@ Machine Machine::load(const std::filesystem::path& path) {
     require(std::isfinite(m.rateLimit) && m.rateLimit > 0 &&
                 std::isfinite(m.beamLow) && std::isfinite(m.beamHigh) && m.beamLow < m.beamHigh &&
                 m.beamMinimum >= m.beamLow && m.beamMinimum <= m.beamHigh &&
-                m.beamExposure >= m.beamLow && m.beamExposure <= m.beamHigh &&
-                m.beamMinimum != m.beamExposure,
+                m.beamExposure >= m.beamLow && m.beamExposure <= m.beamHigh,
             "Invalid beam voltage range or controller sample rate");
     for (const auto* identity : {&m.source, &m.frame, &m.xyDevice, &m.zDevice, &m.galvoDevice,
                                 &m.beamDevice, &m.xChannel, &m.yChannel, &m.beamChannel,

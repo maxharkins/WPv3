@@ -118,7 +118,8 @@ class StageOwner:
                 if op=="position":
                     return dict(**self.base(),x=self.a["position"][0],y=self.a["position"][1],z=self.b["position"],
                                 xyMeasured=self.a["measured"],zMeasured=self.b["measured"],
-                                valid=self.ready(),moving=not all(self.settled()),fault=self.fault)
+                                valid=self.ready(),moving=not all(self.settled()),fault=self.fault,
+                                manualAllowed=self.owner is None and self.ready() and all(self.settled()))
                 if m["session"]!=self.session or m["reference"]!=self.reference:
                     raise ValueError("Stage session or coordinate reference changed")
                 if op=="claim":

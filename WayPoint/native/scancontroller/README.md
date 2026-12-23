@@ -1,6 +1,6 @@
 # WayPoint scan controller
 
-The C++17 executables build on Windows and Unix. The scan command service currently runs **simulation only**. A Windows NI output library and an independent hardware-stage service are also implemented, but they are not yet connected to the scan sequencer. The standalone hardware scan described in [PLAN.md](PLAN.md) is not complete.
+The C++17 executables build on Windows and Unix. The scan command service supports the deterministic simulator, the bounded streaming sequencer with simulated adapters, and an explicit Windows hardware mode using NI-DAQmx and the independent hardware-stage service. Hardware-mode UI integration is implemented; physical commissioning described in [PLAN.md](PLAN.md) remains incomplete.
 
 ## Windows implementation and persistent control
 
@@ -69,13 +69,120 @@ The binding check loads installed function addresses only. It was run successful
 
 `hardware_stage.py` owns independent XY/Z adapters. Micro-Manager runs in an isolated Python process; Scientifica uses the existing checked PowerShell worker. The owner keeps both connections across authority changes, verifies correlated arrival, allows active XY to finish, stops Z independently and inhibits manual movement after unresolved scan ownership loss. Position telemetry retains separate conservative measurement times. It validates both target envelopes before dispatch. Test without devices using:
 
+The C++ stage link accepts an explicit expected mode (`simulation`, `device-simulation`, or `hardware`), checks the owner reports fresh ready state, and correlates its move confirmations. The `stage_bridge` test exercises the C++ client against the independent Python owner with simulated XY/Z. Simulation startup requests only `simulation` mode. Hardware startup requests `hardware` mode and rejects a live coordinate reference that differs from its loaded configuration.
+
 ```powershell
 python native/scancontroller/hardware_stage.py --simulate --port 48323
 ```
 
-Physical startup requires explicit `--xy-config` and `--z-config` paths, with the previous workers/ScanImage having released their ports. It creates a fresh controller-coordinate reference; the current scan client intentionally rejects its hardware/device-simulation mode. Tests exercise the adapter and owner with simulated devices, not the real COM ports.
+Physical startup requires explicit `--xy-config` and `--z-config` paths, with the previous workers/ScanImage having released their ports. It creates a fresh controller-coordinate reference; the hardware scan service requires that exact reference in its configuration and job frame. Tests exercise the adapter and owner with simulated devices, not the real COM ports.
 
-**Remaining:** connect the job sequencer to these modules, finish a calibrated immutable machine/job manifest and hardware-mode UI, and run the laser-disabled timing/fault tests. The physical clock route/witness, actual output lag, galvo slew/settling, minimum power and crash response are not established by software tests.
+**Remaining:** supply commissioned calibration and reference evidence and run the laser-disabled timing/fault tests. Hardware UI startup/export is implemented through `wpStartHardware`; physical validation remains incomplete. The physical clock route/witness, actual output lag, galvo slew/settling, minimum power and crash response are not established by software tests.
+
+### Hardware configuration and UI handoff
+
+`machine-session-xy.local.json` captures a valid user origin. Its XY zero offset is
+(-878, 207) controller µm, so a displayed user (0, 0) must retain that offset.
+Its Z sample-to-controller mapping differs from the earlier disconnected capture;
+always interpret the selected file rather than copying an older transform.
+Homing does not prove physical DAQ commissioning. The capture still records all
+four physical commissioning assertions as false.
+This newer capture specifies 250 kHz, controller Z = 12874.2 − sample Z µm,
+and 0% beam power. Equal minimum and exposure commands are supported for a
+zero-power job; normal reference, voltage-range and commissioning checks apply.
+
+From the MATLAB command window, `timing = wpInspectControllerTiming()` prints
+the capture's requested rate/period/beam lead and reads existing ScanImage DAQ
+tasks' sample-clock rates, sources, timebases and trigger settings when available.
+It creates no tasks and changes no output. Unavailable properties are retained
+in `timing.Tasks(k).Unavailable`. Empty/no task readback is not clock evidence.
+At the captured 250 kHz, one frame is 4 µs and 1.5 µs beam lead rounds to zero
+frames. Configuration readbacks do not establish a wired clock route, measured
+output lag, galvo settling, optical minimum or crash response. Use a clock
+counter and simultaneous AO/feedback loopback capture or an oscilloscope to
+measure those physical properties before setting commissioning flags.
+
+Copy `commissioning.example.json` to a local evidence file and fill it from
+measured results. Bind both the captured XY reference and the new hardware
+owner's live reference, and verify the captured transforms still apply after
+ownership changes. Do not use homing or a new owner UUID as evidence of that.
+With the stage owner running, generate a new, immutable configuration directory:
+
+```powershell
+python native/scancontroller/prepare_hardware.py native/scancontroller/machine-session-xy.local.json commissioning.local.json output/hardware-session --controller build/scancontroller/Release/ScanController.exe
+./build/scancontroller/Release/ScanController.exe --serve-hardware 48322 --stage-port 48323 --hardware-config output/hardware-session/service.json
+```
+
+The generator only reads a bounded live position reply, interprets numeric
+calibration, and runs the production configuration validator without device
+access. It rejects incomplete evidence and writes `commissioned.machine`,
+`service.json`, `export.json` and the stage snapshot into a new directory.
+The export manifest records SHA-256 identities for capture and evidence.
+
+```matlab
+app = wpStartHardware(fullfile(pwd,'output','hardware-session','export.json'));
+```
+
+The MATLAB client explicitly requires hardware mode for this startup and simulation
+mode for simulation startup. The stage toolbar (or position label context menu)
+opens absolute XYZ controls in controller microns. Manual moves require fresh
+matching stage identity, owner-reported manual authority and an idle or paused
+scan service. Requests are asynchronous and never automatically replayed.
+Position values supplied to scene tools use the manifest's inverse stage
+transform, preserving the captured user XY origin and sample Z convention.
+Regenerate older export manifests to include `stageScale` and `stageOffset`.
+
+Offline MATLAB UI and export checks (loopback fixtures only):
+
+```matlab
+addpath('tests'); testHardwareControllerUI; testHardwareJobExport;
+```
+
+Select the captured objective and scan settings, import/select a small object,
+and Slice. Hardware exports retain sample/user coordinates in layer headers;
+the machine profile converts those once into controller microns. Export rejects
+changed objective, power or scan settings. Start and Resume require a fresh
+position from the matching live hardware reference and a hardware scan service.
+Restarting the owner requires regenerating configuration and slicing a new job.
+Reconnect never starts or resumes motion. Pause/Resume/Cancel retain the existing
+persistent service workflow.
+
+Before a physical exposure test, complete the existing laser-disabled timing,
+minimum-output and fault checks in PLAN.md. Offline integration tests exercise
+the small two-layer fixture, configuration rejection, coordinate transforms and
+export binding; they do not validate physical output or stage arrival.
+
+The adapter-based sequencer in `sequencer.cpp` drives the stage interface and DAQ writer with a bounded threaded block producer. `ScanController --serve-integrated PORT` runs this path with simulated stage and DAQ backends. Tests cover multi-block playback, pause/resume, disconnect/reconnect, cancellation during recovery, stage faults, one successful shortage recovery and pausing after three failed retries. A shortage revokes exposure, waits for a physically qualified blank boundary, and restarts the entire interrupted layer with a new attempt and full XYZ positioning.
+
+Hardware startup is explicit and requires a build with `WP_ENABLE_NIDAQMX=ON`:
+
+```powershell
+./build/scancontroller/Release/ScanController.exe --validate-hardware-config commissioned-service.json
+./build/scancontroller/Release/ScanController.exe --serve-hardware 48322 --stage-port 48323 --hardware-config commissioned-service.json
+```
+
+The validation command parses files only; it does not load the driver, contact devices or establish that physical commissioning was performed. Hardware service startup copies the configuration and machine profile into memory. Each job is validated and retained under the existing file lease before connecting to the stage or arming output. Every initial connection and resume checks the live hardware stage reference before creating the NI writer. Hardware progress comes from the NI clock witness, without simulation pacing. Snapshots identify `mode: "hardware"`. Existing MATLAB simulation startup is unchanged; it does not prepare a commissioned hardware job.
+
+The service configuration is a flat JSON object. All fields below are required; unknown fields are rejected. `machine` is a version-1 machine profile path relative to this JSON file. Its `frame`, the job's SETTINGS frame and `stageReference` must equal the live hardware owner's reference. The reference changes when that owner restarts, so a stale configuration cannot resume a run. Device identities and commissioning assertions must come from actual measurements; no executable profile for this microscope is supplied.
+
+```json
+{
+  "v": 1,
+  "machine": "commissioned.machine",
+  "stageReference": "REPLACE_WITH_LIVE_COMMISSIONED_REFERENCE",
+  "xySerial": "REPLACE", "beamSerial": "REPLACE",
+  "xyModel": "REPLACE", "beamModel": "REPLACE",
+  "witnessCounter": "REPLACE", "witnessTerminal": "REPLACE",
+  "measuredOutputLagFrames": 0,
+  "clockRouteVerified": false, "outputTimingVerified": false,
+  "minimumVerified": false, "crashBehaviorVerified": false,
+  "maximumWriteFrames": 1024, "bufferFrames": 8192,
+  "clockTimeoutMilliseconds": 500,
+  "rampFrames": 100, "queuedBlocks": 64
+}
+```
+
+This illustrative configuration is intentionally rejected. Ramp duration, buffer sizes, lag and job blank guard must be commissioned for the selected sample rate and devices. The loader checks bounds, required evidence flags, identities and reference agreement; NI arm independently checks real board identities and commissioning requirements. The captured local machine session still has an invalid XY reference and false commissioning flags, so physical scanning remains unvalidated. Software tests use injected or simulated adapters and do not exercise real output channels.
 
 While the original ScanImage/WayPoint session is still open, capture its numeric calibration and coordinate transforms with:
 

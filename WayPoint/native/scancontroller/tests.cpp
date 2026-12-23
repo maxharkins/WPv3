@@ -151,6 +151,29 @@ void waveformChecks(const fs::path& fixtures) {
     }
 }
 
+void zeroPowerChecks(const fs::path& fixtures, const fs::path& temporary) {
+    std::ifstream input(fixtures / "synthetic.machine");
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    auto profile = contents.str();
+    const auto first = profile.find("beam_voltages=");
+    check(first != std::string::npos, "Missing beam fixture calibration");
+    profile.replace(first, profile.find('\n', first) - first, "beam_voltages=0 0 0 1.15");
+    const auto path = temporary / "zero-power.machine";
+    { std::ofstream output(path); output << profile; }
+    Job job(fixtures / "two_layers.wpjob", Machine::load(path));
+    const auto result = run(job, Options{});
+    check(result.summary.result == Result::Completed && result.summary.completedLayers == 2,
+          "Zero-power job did not complete");
+    bool maskedExposure = false;
+    for (const auto& e : result.events) {
+        if (e.type != EventType::Clocked) continue;
+        check(e.frame.beam == 0, "Zero-power job raised the beam command");
+        maskedExposure = maskedExposure || e.frame.exposure;
+    }
+    check(maskedExposure, "Zero-power job lost its planned exposure mask");
+}
+
 void transitionChecks(const fs::path& fixtures) {
     Job job(fixtures / "two_layers.wpjob", Machine::simulated());
     for (const auto zTicks : {2u, 25u}) {
@@ -350,6 +373,7 @@ int main(int argc, char** argv) {
         const fs::path fixtures = argv[1];
         inputChecks(fixtures, temporary.path);
         waveformChecks(fixtures);
+        zeroPowerChecks(fixtures, temporary.path);
         transitionChecks(fixtures);
         storageChecks(temporary.path);
         supervisionChecks(fixtures);

@@ -1,0 +1,20 @@
+{
+  "stageReference": "REPLACE_WITH_LIVE_HARDWARE_OWNER_REFERENCE",
+  "captureReference": "REPLACE_WITH_CAPTURED_XY_REFERENCE",
+  "transformsVerified": false,
+  "clockSource": "REPLACE",
+  "clockSink": "REPLACE",
+  "witnessCounter": "REPLACE",
+  "witnessTerminal": "REPLACE",
+  "measuredOutputLagFrames": null,
+  "clockRouteVerified": false,
+  "outputTimingVerified": false,
+  "minimumVerified": false,
+  "crashBehaviorVerified": false,
+  "maximumWriteFrames": null,
+  "bufferFrames": null,
+  "clockTimeoutMilliseconds": null,
+  "rampFrames": null,
+  "queuedBlocks": null,
+  "blankGuardFrames": null
+}

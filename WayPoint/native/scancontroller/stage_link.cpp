@@ -29,11 +29,17 @@ bool finished(std::istringstream& input) {
 
 class RemoteStage final : public Options::Stage {
 public:
-    explicit RemoteStage(unsigned port) : socket_(net::connect(port)) {
+    RemoteStage(unsigned port, const std::string& requiredMode, const std::string& expectedReference = "") : socket_(net::connect(port)) {
         const auto hello = exchange("{\"v\":1,\"op\":\"hello\"}");
-        if (stringField(hello,"mode") != "simulation") throw std::runtime_error("Stage mode mismatch");
+        if (requiredMode != "simulation" && requiredMode != "device-simulation" && requiredMode != "hardware")
+            throw std::invalid_argument("Unknown expected stage mode");
+        if (stringField(hello,"mode") != requiredMode) throw std::runtime_error("Stage mode mismatch");
+        if (requiredMode != "simulation" && !boolField(hello,"ready"))
+            throw std::runtime_error("Stage is not ready with fresh position references");
         session_ = stringField(hello,"session");
         reference_ = stringField(hello,"reference");
+        if (!expectedReference.empty() && reference_ != expectedReference)
+            throw std::runtime_error("Stage coordinate reference differs from commissioned profile");
         exchange(command("claim"));
     }
     void setAttempt(std::uint64_t layer, unsigned attempt) override { layer_=layer; attempt_=attempt; }
@@ -205,8 +211,15 @@ private:
 } // namespace
 
 std::shared_ptr<Options::Stage> connectStage(unsigned port) {
+    return connectStage(port, "simulation");
+}
+std::shared_ptr<Options::Stage> connectStage(unsigned port, const std::string& requiredMode) {
     net::initialize();
-    return std::make_shared<RemoteStage>(port);
+    return std::make_shared<RemoteStage>(port, requiredMode);
+}
+
+std::shared_ptr<Options::Stage> connectStage(unsigned port, const std::string& mode, const std::string& reference) {
+    return std::make_shared<RemoteStage>(port,mode,reference);
 }
 
 int serveStage(unsigned port) {

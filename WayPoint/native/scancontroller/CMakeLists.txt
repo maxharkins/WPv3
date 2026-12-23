@@ -3,7 +3,7 @@ project(WayPointScanController LANGUAGES CXX)
 
 add_library(wp_scan_simulation inputs.cpp simulation.cpp)
 target_compile_features(wp_scan_simulation PUBLIC cxx_std_17)
-add_library(wp_daq daq.cpp daq_writer.cpp)
+add_library(wp_daq daq.cpp daq_writer.cpp sequencer.cpp)
 target_link_libraries(wp_daq PUBLIC wp_scan_simulation)
 option(WP_ENABLE_NIDAQMX "Compile the commissioned Windows NI-DAQmx adapter" OFF)
 if(WP_ENABLE_NIDAQMX)
@@ -47,14 +47,29 @@ if(BUILD_TESTING)
     add_executable(wp_daq_tests daq_tests.cpp)
     target_link_libraries(wp_daq_tests PRIVATE wp_daq)
     add_test(NAME daq_ledger COMMAND wp_daq_tests)
+    add_executable(wp_integration_tests integration_tests.cpp)
+    target_link_libraries(wp_integration_tests PRIVATE wp_daq)
+    add_test(NAME sequencer_integration COMMAND wp_integration_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/two_layers.wpjob)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
+        add_test(NAME hardware_configuration COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/hardware_config_tests.py $<TARGET_FILE:ScanController>)
         add_test(NAME calibration_inputs COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/calibration_inputs_tests.py)
+        add_test(NAME hardware_preparation COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/prepare_hardware_tests.py)
         add_test(NAME controller_processes COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/service_tests.py $<TARGET_FILE_DIR:ScanController>)
+        add_test(NAME integrated_service COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/service_tests.py $<TARGET_FILE_DIR:ScanController> --integrated)
+        set_tests_properties(integrated_service PROPERTIES TIMEOUT 40)
         set_tests_properties(controller_processes PROPERTIES TIMEOUT 30)
         if(WIN32)
+            add_executable(wp_stage_bridge_tests stage_bridge_tests.cpp)
+            target_link_libraries(wp_stage_bridge_tests PRIVATE wp_stage_link)
+            add_test(NAME stage_bridge COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/stage_bridge_tests.py $<TARGET_FILE:wp_stage_bridge_tests>)
+            set_tests_properties(stage_bridge PROPERTIES TIMEOUT 30)
             add_test(NAME stage_devices COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/stage_devices_tests.py)
             set_tests_properties(stage_devices PROPERTIES TIMEOUT 30)
