@@ -1,0 +1,23 @@
+# Synthetic values for simulation. Historical ScanImage values are documented separately.
+version=1
+profile_source=Synthetic test fixture
+frame=simulation
+xy_device=SimXY/001 loopback
+z_device=SimZ/002 loopback
+galvo_device=SimAO/003
+beam_device=SimAO/004
+x_ao=SimXYBoard/ao0
+y_ao=SimXYBoard/ao1
+beam_ao=SimBeamBoard/ao1
+clock_source=SimBeamBoard/ao/SampleClock
+clock_sink=SimXYBoard/PFI0
+stage_calibration=Synthetic controller microns and Z steps
+galvo_calibration=Synthetic affine local field
+beam_calibration=Synthetic two-point voltage calibration
+stage_x=1 100 -1000 1000
+stage_y=1 -100 -1000 1000
+stage_z=-10 8 -1000 1000
+galvo_x=0.5 0.1 -5 5
+galvo_y=-0.5 0.2 -5 5
+beam_voltages=0.15 0.85 0 1.15
+maximum_sample_rate_hz=500000
