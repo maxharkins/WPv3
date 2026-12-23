@@ -1,13 +1,18 @@
 function wpWriteSimulationJob(plan,file)
 % Save the simulated playback input from the finished WayPoint geometry.
+    assert(~isfile(file),'WPScan:JobFile','Job already exists: %s',file);
+    folder=fileparts(file);
+    if isempty(folder), folder=pwd; end
+    partial=[tempname(folder) '.partial'];
+    cleanup=onCleanup(@()removePartial(partial)); %#ok<NASGU>
     spacing=plan.Execution.ScanSettings.scan_hatch_spacing_um;
     rate=plan.Execution.ScanSettings.scan_speed_mm_s*1000/spacing;
     validateattributes(rate,{'numeric'},{'scalar','positive','finite','<=',1e7});
     validateattributes(spacing,{'numeric'},{'scalar','positive','finite'});
     settle=max(1,ceil(.002*rate));
-    [fid,message]=fopen(file,'wt');
+    [fid,message]=fopen(partial,'wt');
     if fid<0, error('WPScan:JobFile','Cannot save simulation job: %s',message); end
-    cleanup=onCleanup(@()fclose(fid)); %#ok<NASGU>
+    closeFile=onCleanup(@()fclose(fid));
     fprintf(fid,'WP_SCAN_JOB 1\nSETTINGS simulation %.17g %.17g 0 %d\n',rate,spacing,settle);
     layers=0;
     for t=1:numel(plan.Tiles)
@@ -35,4 +40,10 @@ function wpWriteSimulationJob(plan,file)
     fprintf(fid,'END_JOB\n');
     [message,number]=ferror(fid);
     if number~=0, error('WPScan:JobFile','Cannot finish simulation job: %s',message); end
+    clear closeFile
+    [ok,message]=movefile(partial,file);
+    if ~ok, error('WPScan:JobFile','Cannot publish simulation job: %s',message); end
+end
+function removePartial(file)
+    if isfile(file), delete(file); end
 end

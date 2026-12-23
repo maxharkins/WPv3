@@ -1,0 +1,6 @@
+/representative*.mat
+/representative.wpjob
+/inspection.log
+/*.partial
+/__pycache__/
+/machine-session*.json

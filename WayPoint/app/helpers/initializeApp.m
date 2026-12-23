@@ -40,7 +40,11 @@ function initializeApp(hWP)
         hWP.PowerCalibrationPushTool.Enable='off';
         hWP.DrawMosaicButton.Enable='off';
         hWP.GrabMosaicButton.Enable='off';
-        controller=WPSimulatedScanUI(hWP,simulation);
+        if isfield(simulation,'Persistent') && simulation.Persistent
+            controller=WPControllerUI(hWP,simulation);
+        else
+            controller=WPSimulatedScanUI(hWP,simulation);
+        end
         setappdata(hWP.UIFigure,'WPSimulatedScanUI',controller);
         listener=addlistener(hWP.UIFigure,'ObjectBeingDestroyed',@(~,~)delete(controller));
         setappdata(hWP.UIFigure,'WPSimulatedScanCleanup',listener);

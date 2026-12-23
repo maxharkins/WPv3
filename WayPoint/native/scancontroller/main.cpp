@@ -1,8 +1,15 @@
 #include "simulation.hpp"
 #ifdef WP_STAGE_LINK
 #include "stage_link.hpp"
+#include "service.hpp"
+#include "daq.hpp"
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#else
 #include <poll.h>
 #include <unistd.h>
+#endif
 #include <cerrno>
 #include <chrono>
 #include <thread>
@@ -29,6 +36,20 @@ class CommandPipe {
 public:
     std::string next(int waitMilliseconds) {
         if (pending_.find('\n') == std::string::npos && !closed_) {
+#ifdef _WIN32
+            const auto input = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD available = 0;
+            if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) {
+                closed_ = true;
+            } else if (available) {
+                char bytes[256];
+                DWORD count = 0;
+                if (!ReadFile(input, bytes, static_cast<DWORD>(std::min<std::size_t>(sizeof(bytes), available)), &count, nullptr) || !count)
+                    closed_ = true;
+                else pending_.append(bytes, count);
+            } else if (waitMilliseconds) std::this_thread::sleep_for(std::chrono::milliseconds(waitMilliseconds));
+            if (pending_.size() > 4096) throw std::runtime_error("Scan command queue is too large");
+#else
             pollfd input{STDIN_FILENO, POLLIN, 0};
             const int ready = poll(&input, 1, waitMilliseconds);
             if (ready < 0 && errno != EINTR) throw std::runtime_error("Cannot read scan commands");
@@ -40,6 +61,7 @@ public:
                 else if (errno != EINTR) throw std::runtime_error("Scan command pipe failed");
                 if (pending_.size() > 4096) throw std::runtime_error("Scan command queue is too large");
             }
+#endif
         }
         const auto end = pending_.find('\n');
         if (end == std::string::npos) return closed_ ? "DISCONNECT" : "";
@@ -82,6 +104,7 @@ void interactive(waypoint::Job& job, waypoint::Options options, unsigned stagePo
                 break;
             }
         });
+        options.stage->release();
         options.stage.reset();
         if (result.result != Result::Paused) {
             std::cout << (result.result == Result::Completed ? "STATUS Completed" : "STATUS Cancelled") << std::endl;
@@ -118,11 +141,36 @@ int main(int argc, char** argv) {
                      "  [--galvo-ticks N] [--stall FROM UNTIL] [--pause TICK | --cancel TICK]\n";
 #ifdef WP_STAGE_LINK
         std::cout << "  [--stage-port PORT] [--interactive] [--clock-hz HZ]\n";
+        std::cout << "  ScanController --serve PORT [--stage-port PORT] [--clock-hz HZ]\n"
+                     "  ScanController --daq-driver-check (load bindings only; no tasks)\n"
+                     "  All executable output backends currently simulate hardware.\n";
 #endif
         return argc < 2 ? 1 : 0;
     }
 
     try {
+#ifdef WP_STAGE_LINK
+        if (argc == 2 && std::string_view(argv[1]) == "--daq-driver-check") {
+            auto backend = makeNidaqBackend();
+            std::cout << "NI-DAQmx bindings loaded. No tasks created or outputs commanded.\n";
+            return 0;
+        }
+        if (std::string_view(argv[1]) == "--serve") {
+            unsigned port = 48322, stage = 48321, rate = 1000;
+            for (int i = 1; i < argc; i += 2) {
+                if (i + 1 >= argc) throw std::invalid_argument("Missing service option value");
+                const auto value = number(argv[i + 1]);
+                const std::string_view key(argv[i]);
+                if (!value || value > (key == "--clock-hz" ? 100000 : 65535))
+                    throw std::invalid_argument("Invalid service option value");
+                if (key == "--serve") port = static_cast<unsigned>(value);
+                else if (key == "--stage-port") stage = static_cast<unsigned>(value);
+                else if (key == "--clock-hz") rate = static_cast<unsigned>(value);
+                else throw std::invalid_argument("Unknown service option");
+            }
+            return serveScan(port, stage, rate);
+        }
+#endif
         Machine machine = Machine::simulated();
         Options options;
         bool trace = false, validate = false;

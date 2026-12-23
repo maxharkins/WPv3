@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,8 @@ struct Edge {
 class Job {
 public:
     Job(const std::filesystem::path& path, Machine machine);
+    ~Job();
+    void close();
     const Settings& settings() const { return settings_; }
     const Machine& machine() const { return machine_; }
     std::uint64_t layers() const { return layers_; }
@@ -68,6 +71,9 @@ public:
     Edge readEdge();
 
 private:
+    struct FileLease;
+    std::unique_ptr<FileLease> lease_;
+    std::mutex indexMutex_;
     std::ifstream file_;
     std::unique_ptr<std::FILE, decltype(&std::fclose)> index_{nullptr, &std::fclose};
     Machine machine_;

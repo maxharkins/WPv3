@@ -1,8 +1,8 @@
 #include "stage_link.hpp"
 
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "net.hpp"
+#include "control_json.hpp"
+#include <chrono>
 
 #include <atomic>
 #include <cerrno>
@@ -19,47 +19,9 @@
 namespace waypoint {
 namespace {
 
-struct Socket {
-    int fd;
-    explicit Socket(int value) : fd(value) {
-        if (fd < 0) throw std::runtime_error("Stage socket failed");
-    }
-    Socket(const Socket&) = delete;
-    ~Socket() { close(fd); }
-};
-
-sockaddr_in address(unsigned port) {
-    if (!port || port > 65535) throw std::invalid_argument("Invalid stage port");
-    sockaddr_in result{};
-    result.sin_family = AF_INET;
-    result.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    result.sin_port = htons(static_cast<std::uint16_t>(port));
-    return result;
-}
-
-void sendLine(int fd, std::string line) {
-    line += '\n';
-    std::size_t sent = 0;
-    while (sent < line.size()) {
-        const auto count = send(fd, line.data() + sent, line.size() - sent, 0);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) throw std::runtime_error("Stage socket write failed");
-        sent += static_cast<std::size_t>(count);
-    }
-}
-
-std::string readLine(int fd) {
-    std::string line;
-    while (line.size() < 512) {
-        char ch;
-        const auto count = recv(fd, &ch, 1, 0);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) throw std::runtime_error("Stage connection closed or timed out");
-        if (ch == '\n') return line;
-        line += ch;
-    }
-    throw std::runtime_error("Stage message is too long");
-}
+using net::Socket;
+using net::sendLine;
+using net::readLine;
 
 bool finished(std::istringstream& input) {
     return (input >> std::ws).eof();
@@ -67,58 +29,66 @@ bool finished(std::istringstream& input) {
 
 class RemoteStage final : public Options::Stage {
 public:
-    explicit RemoteStage(unsigned port) : socket_(socket(AF_INET, SOCK_STREAM, 0)) {
-        const auto endpoint = address(port);
-        const timeval timeout{2, 0};
-        if (setsockopt(socket_.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
-            setsockopt(socket_.fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
-            connect(socket_.fd, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)))
-            throw std::runtime_error("Cannot connect to stage controller");
-        expectOk("CLAIM");
+    explicit RemoteStage(unsigned port) : socket_(net::connect(port)) {
+        const auto hello = exchange("{\"v\":1,\"op\":\"hello\"}");
+        if (stringField(hello,"mode") != "simulation") throw std::runtime_error("Stage mode mismatch");
+        session_ = stringField(hello,"session");
+        reference_ = stringField(hello,"reference");
+        exchange(command("claim"));
     }
-
+    void setAttempt(std::uint64_t layer, unsigned attempt) override { layer_=layer; attempt_=attempt; }
     void move(bool xy, const std::array<double, 3>& target, std::uint64_t tick,
               std::uint64_t xyTicks, std::uint64_t zTicks) override {
-        std::ostringstream command;
-        command << std::setprecision(17) << "MOVE " << ++move_ << ' ' << tick << ' '
-                << xy << ' ' << xyTicks << ' ' << zTicks;
-        for (double value : target) command << ' ' << value;
-        expectOk(command.str());
+        axes_ = xy ? "xyz" : "z";
+        ++move_;
+        std::ostringstream fields;
+        fields << std::setprecision(17) << ",\"tick\":" << tick << ",\"xyTicks\":" << xyTicks
+               << ",\"zTicks\":" << zTicks;
+        const char* names[] = {"x","y","z"};
+        for (unsigned i=0;i<3;++i) fields << "," << jsonString(names[i]) << ':' << target[i];
+        exchange(command("move", fields.str()));
     }
-
     std::pair<bool, bool> confirmation(std::uint64_t tick) override {
-        std::istringstream reply(exchange("CHECK " + std::to_string(move_) + ' ' + std::to_string(tick)));
-        std::string tag;
-        std::uint64_t id;
-        bool xy, z;
-        if (!(reply >> tag >> id >> xy >> z) || tag != "CONFIRMED" || id != move_ || !finished(reply))
-            throw std::runtime_error("Stage returned an invalid move confirmation");
-        return {xy, z};
+        const auto reply = exchange(command("check", ",\"tick\":" + std::to_string(tick)));
+        if (stringField(reply,"session") != session_ || stringField(reply,"reference") != reference_ ||
+            stringField(reply,"run") != run_ || numberField(reply,"move") != move_ ||
+            numberField(reply,"layer") != layer_ || numberField(reply,"attempt") != attempt_ ||
+            stringField(reply,"axes") != axes_)
+            throw std::runtime_error("Stale stage confirmation");
+        return {boolField(reply,"xy"), boolField(reply,"z")};
     }
-
-    void stop() override { expectOk("STOP"); }
-
+    void stop() override { exchange(command("stop")); }
+    void release() override { exchange(command("release")); }
 private:
     Socket socket_;
-    std::uint64_t move_{};
-    std::string exchange(const std::string& command) {
-        sendLine(socket_.fd, command);
-        return readLine(socket_.fd);
+    std::uint64_t move_{}, layer_{};
+    unsigned attempt_{};
+    std::string session_, reference_, axes_;
+    const std::string run_ = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::string command(const std::string& op, const std::string& fields = "") const {
+        return "{\"v\":1,\"op\":" + jsonString(op) + ",\"session\":" + jsonString(session_) +
+            ",\"reference\":" + jsonString(reference_) + ",\"run\":" + jsonString(run_) +
+            ",\"layer\":" + std::to_string(layer_) + ",\"attempt\":" + std::to_string(attempt_) +
+            ",\"move\":" + std::to_string(move_) + ",\"axes\":" + jsonString(axes_) + fields + '}';
     }
-    void expectOk(const std::string& command) {
-        const auto reply = exchange(command);
-        if (reply != "OK") throw std::runtime_error("Stage rejected " + command + ": " + reply);
+    ControlMessage exchange(const std::string& command) {
+        sendLine(socket_.fd, command);
+        const auto reply = parseControl(readLine(socket_.fd));
+        if (numberField(reply,"v") != 1 || !boolField(reply,"ok"))
+            throw std::runtime_error("Stage rejected request");
+        return reply;
     }
 };
 
 class StageState {
 public:
     std::atomic<unsigned> clients{};
-    std::string request(int client, const std::string& line) {
+    std::string request(std::uint64_t client, const std::string& line) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!line.empty() && line.front() == '{') return jsonRequest(client,line);
         std::istringstream input(line);
         std::string command;
         input >> command;
-        std::lock_guard<std::mutex> lock(mutex_);
         if (command == "POSITION" && finished(input)) {
             std::ostringstream reply;
             reply << std::setprecision(17) << "POSITION";
@@ -128,70 +98,101 @@ public:
         }
         if (command == "JOG") {
             std::array<double, 3> target;
-            if (owner_ >= 0 || !readTarget(input, target)) return "ERROR jog unavailable";
+            if (owner_ != 0 || moving() || !readTarget(input, target)) return "ERROR jog unavailable";
             position_ = target;
-            return "OK";
-        }
-        if (command == "CLAIM" && finished(input) && owner_ < 0) {
-            owner_ = client;
-            move_ = tick_ = 0;
-            return "OK";
-        }
-        if (owner_ != client) return "ERROR scan ownership required";
-        if (command == "STOP" && finished(input)) {
-            xyDone_ = zDone_ = true;
-            return "OK";
-        }
-        std::uint64_t id, tick;
-        if (!(input >> id >> tick) || !id || tick < tick_ ||
-            tick > std::numeric_limits<std::uint64_t>::max() / 2) return "ERROR invalid move or tick";
-        if (command == "CHECK" && id == move_ && finished(input)) {
-            tick_ = tick;
-            if (!xyDone_ && tick >= xyAt_) {
-                position_[0] = target_[0];
-                position_[1] = target_[1];
-                xyDone_ = true;
-            }
-            if (!zDone_ && tick >= zAt_) {
-                position_[2] = target_[2];
-                zDone_ = true;
-            }
-            return "CONFIRMED " + std::to_string(id) + ' ' + std::to_string(xyDone_) +
-                   ' ' + std::to_string(zDone_);
-        }
-        if (command == "MOVE" && id > move_ && !moving()) {
-            bool xy;
-            std::uint64_t xyTicks, zTicks;
-            std::array<double, 3> target;
-            if (!(input >> xy >> xyTicks >> zTicks) ||
-                xyTicks > 100'000'000 || zTicks > 100'000'000 ||
-                !readTarget(input, target)) return "ERROR invalid target";
-            target_ = target;
-            move_ = id;
-            tick_ = tick;
-            xyAt_ = tick + xyTicks;
-            zAt_ = tick + zTicks;
-            xyDone_ = !xy;
-            zDone_ = false;
             return "OK";
         }
         return "ERROR stale or invalid request";
     }
 
-    void disconnect(int client) {
+    void disconnect(std::uint64_t client) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (owner_ == client) {
-            owner_ = -1;
-            xyDone_ = zDone_ = true;
+            owner_ = 0;
+            // Losing a connection does not establish physical standstill.
         }
     }
 
 private:
     std::mutex mutex_;
-    int owner_ = -1;
+    std::uint64_t owner_ = 0;
     std::uint64_t tick_{}, move_{}, xyAt_{}, zAt_{};
     bool xyDone_ = true, zDone_ = true;
     std::array<double, 3> target_{}, position_{};
+    std::string run_, axes_, lastMove_;
+    std::uint64_t layer_{};
+    unsigned attempt_{};
+    const std::string session_ = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string reference_ = session_ + "-sim-origin";
+    std::string base() const {
+        return "{\"v\":1,\"ok\":true,\"mode\":\"simulation\",\"session\":" + jsonString(session_) +
+            ",\"reference\":" + jsonString(reference_);
+    }
+    std::string jsonRequest(std::uint64_t client, const std::string& line) {
+        try {
+            const auto m = parseControl(line);
+            if (numberField(m,"v") != 1) throw std::runtime_error("Unsupported stage protocol");
+            const auto op = stringField(m,"op");
+            for (const auto& [key, value] : m) {
+                if (key!="v" && key!="op" && key!="session" && key!="reference" && key!="run" &&
+                    key!="layer" && key!="attempt" && key!="move" && key!="axes" && key!="tick" &&
+                    key!="xyTicks" && key!="zTicks" && key!="x" && key!="y" && key!="z")
+                    throw std::runtime_error("Unknown stage field");
+            }
+            if (op=="hello") return base() + '}';
+            if (op=="position") {
+                std::ostringstream out;
+                out << std::setprecision(17) << base() << ",\"x\":" << position_[0] << ",\"y\":" << position_[1]
+                    << ",\"z\":" << position_[2] << ",\"moving\":" << (moving()?"true":"false")
+                    << ",\"valid\":true,\"measurementTick\":" << tick_ << '}';
+                return out.str();
+            }
+            if (stringField(m,"session")!=session_ || stringField(m,"reference")!=reference_)
+                throw std::runtime_error("Stage session or reference changed");
+            if (op=="claim") {
+                if (owner_ || moving()) throw std::runtime_error("Scan authority unavailable");
+                owner_=client; move_=tick_=0; run_=stringField(m,"run");
+                return base() + '}';
+            }
+            if (owner_!=client || stringField(m,"run")!=run_) throw std::runtime_error("Scan authority required");
+            if (op=="release") {
+                if (moving()) throw std::runtime_error("Standstill not established");
+                owner_=0;
+                return base() + '}';
+            }
+            const auto move=numberField(m,"move");
+            const auto layer=numberField(m,"layer");
+            const auto attempt=numberField(m,"attempt");
+            const auto axes=stringField(m,"axes");
+            if (op=="move") {
+                if (move==move_ && line==lastMove_) return base() + '}';
+                if (!move || move<=move_ || moving() || !attempt || attempt>1000000 || (axes!="xyz" && axes!="z"))
+                    throw std::runtime_error("Invalid move identity or axes");
+                const auto tick=numberField(m,"tick"), xy=numberField(m,"xyTicks"), z=numberField(m,"zTicks");
+                std::array<double,3> target{realField(m,"x"),realField(m,"y"),realField(m,"z")};
+                for (auto value:target) if (std::abs(value)>1e12) throw std::runtime_error("Invalid target");
+                if (tick<tick_ || tick>std::numeric_limits<std::uint64_t>::max()/2 || xy>100000000 || z>100000000)
+                    throw std::runtime_error("Invalid motion timing");
+                target_=target; move_=move; tick_=tick; layer_=layer; attempt_=static_cast<unsigned>(attempt); axes_=axes;
+                xyAt_=tick+xy; zAt_=tick+z; xyDone_=axes=="z"; zDone_=false; lastMove_=line;
+                return base() + '}';
+            }
+            if (move!=move_ || layer!=layer_ || attempt!=attempt_ || axes!=axes_)
+                throw std::runtime_error("Stale move result request");
+            if (op=="stop") { zDone_=true; return base() + '}'; }
+            if (op!="check") throw std::runtime_error("Unknown stage request");
+            const auto tick=numberField(m,"tick");
+            if (tick<tick_ || tick>std::numeric_limits<std::uint64_t>::max()/2) throw std::runtime_error("Stale clock");
+            tick_=tick;
+            if (!xyDone_ && tick>=xyAt_) { position_[0]=target_[0]; position_[1]=target_[1]; xyDone_=true; }
+            if (!zDone_ && tick>=zAt_) { position_[2]=target_[2]; zDone_=true; }
+            return base() + ",\"run\":" + jsonString(run_) + ",\"layer\":" + std::to_string(layer_) +
+                ",\"attempt\":" + std::to_string(attempt_) + ",\"move\":" + std::to_string(move_) +
+                ",\"axes\":" + jsonString(axes_) + ",\"xy\":" + (xyDone_?"true":"false") + ",\"z\":" + (zDone_?"true":"false") + '}';
+        } catch (const std::exception& error) {
+            return "{\"v\":1,\"ok\":false,\"error\":" + jsonString(error.what()) + '}';
+        }
+    }
     bool moving() const { return !xyDone_ || !zDone_; }
 
     static bool readTarget(std::istringstream& input, std::array<double, 3>& target) {
@@ -204,39 +205,34 @@ private:
 } // namespace
 
 std::shared_ptr<Options::Stage> connectStage(unsigned port) {
-    std::signal(SIGPIPE, SIG_IGN);
+    net::initialize();
     return std::make_shared<RemoteStage>(port);
 }
 
 int serveStage(unsigned port) {
-    std::signal(SIGPIPE, SIG_IGN);
-    Socket server(socket(AF_INET, SOCK_STREAM, 0));
-    const auto endpoint = address(port);
-    int enabled = 1;
-    if (setsockopt(server.fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)) ||
-        bind(server.fd, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) ||
-        listen(server.fd, 8))
-        throw std::runtime_error("Cannot listen on the stage controller port");
+    net::initialize();
+    Socket server(net::listen(port));
+    std::uint64_t nextClient = 0;
     auto stage = std::make_shared<StageState>();
     std::cout << "SIMULATION stage listening on 127.0.0.1:" << port << std::endl;
     for (;;) {
         const auto client = accept(server.fd, nullptr, nullptr);
-        if (client < 0 && errno == EINTR) continue;
-        if (client < 0) throw std::runtime_error("Stage accept failed");
+        if (client == net::invalid) throw std::runtime_error("Stage accept failed");
         if (stage->clients.fetch_add(1) >= 8) {
             --stage->clients;
-            close(client);
+            net::close(client);
             continue;
         }
-        std::thread([stage, client] {
+        const auto clientID = ++nextClient;
+        std::thread([stage, client, clientID] {
             Socket connection(client);
             try {
                 for (;;) {
                     const auto line = readLine(client);
-                    sendLine(client, stage->request(client, line));
+                    sendLine(client, stage->request(clientID, line));
                 }
             } catch (const std::runtime_error&) {
-                stage->disconnect(client);
+                stage->disconnect(clientID);
             }
             --stage->clients;
         }).detach();

@@ -1,0 +1,156 @@
+{
+  "source": "representative_plan_20261222_215251.mat",
+  "job": "representative.wpjob",
+  "tiles": 6,
+  "layers": 160,
+  "edges": 132410,
+  "enabledEdges": 131914,
+  "sampleRateHz": 100000,
+  "spacingUm": 1,
+  "sourcePowerPercent": 100,
+  "tileOrder": [
+    {
+      "tile": 1,
+      "xyUm": [
+        -137.0,
+        490.0
+      ],
+      "layers": 20,
+      "firstZUm": 27.775787353515625,
+      "lastZUm": 407.7757873535156
+    },
+    {
+      "tile": 2,
+      "xyUm": [
+        -137.0,
+        180.0
+      ],
+      "layers": 41,
+      "firstZUm": -392.2242126464844,
+      "lastZUm": 407.7757873535156
+    },
+    {
+      "tile": 3,
+      "xyUm": [
+        -137.0,
+        -440.0
+      ],
+      "layers": 37,
+      "firstZUm": -312.2242126464844,
+      "lastZUm": 407.7757873535156
+    },
+    {
+      "tile": 4,
+      "xyUm": [
+        173.0,
+        -440.0
+      ],
+      "layers": 21,
+      "firstZUm": 7.775787353515625,
+      "lastZUm": 407.7757873535156
+    },
+    {
+      "tile": 5,
+      "xyUm": [
+        173.0,
+        -130.0
+      ],
+      "layers": 21,
+      "firstZUm": 7.775787353515625,
+      "lastZUm": 407.7757873535156
+    },
+    {
+      "tile": 6,
+      "xyUm": [
+        173.0,
+        490.0
+      ],
+      "layers": 20,
+      "firstZUm": 27.775787353515625,
+      "lastZUm": 407.7757873535156
+    }
+  ],
+  "capturedCalibration": {
+    "XCalibration": {
+      "Channel": [
+        0.0
+      ],
+      "positionLUT": [],
+      "travelRange": [
+        -10.0,
+        10.0
+      ],
+      "voltsPerDistance": [
+        0.5
+      ],
+      "distanceVoltsOffset": [
+        0.0
+      ],
+      "AORange": [
+        -10.0,
+        10.0
+      ]
+    },
+    "YCalibration": {
+      "Channel": [
+        1.0
+      ],
+      "positionLUT": [],
+      "travelRange": [
+        -10.0,
+        10.0
+      ],
+      "voltsPerDistance": [
+        0.5
+      ],
+      "distanceVoltsOffset": [
+        0.0
+      ],
+      "AORange": [
+        -10.0,
+        10.0
+      ]
+    },
+    "model": {
+      "a1": [
+        0.0003849825149653127
+      ],
+      "a3": [
+        0.0
+      ],
+      "c2": [
+        0.0
+      ],
+      "domain_um": [
+        0.0,
+        315.4258338615385
+      ]
+    },
+    "beamLeadSeconds": 1.5e-06,
+    "BeamCalibration": {
+      "Channel": [
+        1.0
+      ],
+      "outputRange_V": [
+        0.0,
+        1.15
+      ],
+      "powerFractionLimit": [
+        1.0
+      ],
+      "powerFraction2ModulationVoltLut": [],
+      "powerFraction2ModulationVoltLutDefault": [
+        0.0,
+        1.0,
+        0.0,
+        1.15,
+        0.0,
+        1.15
+      ]
+    }
+  },
+  "mode": "simulation",
+  "note": "Captured values describe the saved runtime state, not physical commissioning. Geometry export uses zero beam lead and synthetic output units.",
+  "sourceSha256": "dc72d2c7f69e8c601caa9a61a2fd456c96800c1cc9c2cdc11738ab87a8dca554",
+  "jobSha256": "3b0660de548505f23c1da7ceb382cd3fe7801aa80ded372eb0c8b2913a31cdc4"
+}

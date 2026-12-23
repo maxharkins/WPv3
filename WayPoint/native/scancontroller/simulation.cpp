@@ -1,8 +1,12 @@
 #include "simulation.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -19,22 +23,42 @@ class ReadyPool {
 public:
     ReadyPool(Job& job, const Options& options)
         : job_(job), blockFrames_(options.blockFrames), blocks_(options.poolBlocks),
-          frames_(options.blockFrames * options.poolBlocks), lead_(job.settings().lead) {}
+          frames_(options.blockFrames * options.poolBlocks), lead_(job.settings().lead),
+          threaded_(options.threadedPreparation) {
+        if (threaded_) worker_ = std::thread([this] { produce(); });
+    }
+    ~ReadyPool() {
+        stopping_ = true;
+        wake_.notify_all();
+        if (worker_.joinable()) worker_.join();
+    }
 
     std::size_t bytes() const {
         return frames_.capacity() * sizeof(Frame) + blocks_.capacity() * sizeof(Block) +
                lead_.capacity() * sizeof(Point);
     }
-    std::size_t count() const { return used_; }
+    std::size_t count() const { std::lock_guard<std::mutex> lock(mutex_); rethrow(); return used_; }
     bool ready(std::uint64_t layer) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        rethrow();
         return used_ > 0 && blocks_[first_].layer == layer;
     }
     void reset(std::uint64_t ordinal) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        rethrow();
+        if (threaded_) {
+            requestedLayer_ = ordinal;
+            ++generation_;
+            used_ = first_ = cursor_ = 0;
+            wake_.notify_all();
+            return;
+        }
         nextLayer_ = ordinal;
         used_ = first_ = cursor_ = 0;
         waveform_.reset();
     }
     void fill(std::size_t blockBudget) {
+        if (threaded_) { wake_.notify_all(); return; }
         while (used_ < blocks_.size() && blockBudget-- > 0 && nextLayer_ < job_.layers()) {
             if (!waveform_) waveform_.emplace(job_, job_.layer(nextLayer_), lead_, true);
             const auto slot = (first_ + used_) % blocks_.size();
@@ -53,6 +77,8 @@ public:
         }
     }
     Frame pop(bool& last) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        rethrow();
         const auto& block = blocks_[first_];
         const Frame result = frames_[first_ * blockFrames_ + cursor_++];
         last = block.last && cursor_ == block.frames;
@@ -60,6 +86,7 @@ public:
             cursor_ = 0;
             first_ = (first_ + 1) % blocks_.size();
             --used_;
+            wake_.notify_all();
         }
         return result;
     }
@@ -73,6 +100,58 @@ private:
     std::optional<Waveform> waveform_;
     std::uint64_t nextLayer_{};
     std::size_t first_{}, used_{}, cursor_{};
+    const bool threaded_;
+    mutable std::mutex mutex_;
+    std::condition_variable wake_;
+    std::atomic<bool> stopping_{false};
+    std::atomic<std::uint64_t> generation_{0};
+    std::uint64_t requestedLayer_{};
+    std::exception_ptr error_;
+    std::thread worker_;
+
+    void rethrow() const { if (error_) std::rethrow_exception(error_); }
+    void produce() {
+        try {
+            std::uint64_t epoch = 0;
+            for (;;) {
+                std::size_t slot;
+                {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    wake_.wait(lock, [&] {
+                        return stopping_ || epoch != generation_ ||
+                            (epoch && used_ < blocks_.size() && nextLayer_ < job_.layers());
+                    });
+                    if (stopping_) return;
+                    if (epoch != generation_) {
+                        epoch = generation_;
+                        nextLayer_ = requestedLayer_;
+                        waveform_.reset();
+                    }
+                    if (nextLayer_ == job_.layers()) continue;
+                    slot = (first_ + used_) % blocks_.size();
+                }
+                // Only this producer touches the input stream or unpublished
+                // slot. Disk access and waveform expansion never hold the
+                // writer's mutex. A reset invalidates this slot before publish.
+                if (!waveform_) waveform_.emplace(job_, job_.layer(nextLayer_), lead_, true);
+                Block block{nextLayer_, 0, false};
+                while (block.frames < blockFrames_ && !waveform_->finished() && !stopping_ && epoch == generation_) {
+                    waveform_->next(frames_[slot * blockFrames_ + block.frames]);
+                    ++block.frames;
+                }
+                if (stopping_) return;
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (epoch != generation_) continue;
+                block.last = waveform_->finished();
+                blocks_[slot] = block;
+                if (block.last) { waveform_.reset(); ++nextLayer_; }
+                ++used_;
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            error_ = std::current_exception();
+        }
+    }
 };
 
 enum class State { Positioning, Playing, Draining, Recovering, Stopping, Done };
@@ -84,6 +163,7 @@ public:
           fifo_(options.fifoFrames), target_(job.layer(options.firstLayer)),
           queued_(job.machine().output(target_.start, false)), layer_(options.firstLayer) {
         summary_.poolBytes = ready_.bytes();
+        attempt_ = options.firstAttempt;
         summary_.completedLayers = layer_;
         ready_.reset(layer_);
         beginMove(true);
@@ -168,6 +248,7 @@ private:
         galvoFrom_ = queued_.galvo;
         galvoTo_ = job_.machine().output(target_.start, false).galvo;
         if (options_.stage) {
+            options_.stage->setAttempt(layer_, attempt_);
             std::array<double, 3> target{};
             for (std::size_t axis = xy ? 0 : 2; axis < 3; ++axis)
                 target[axis] = job_.machine().stage[axis].convert(target_.target[axis]);
@@ -259,6 +340,10 @@ private:
             if (markerWritten_) return false;
             if (stageStopping_) {
                 if (tick_ < stoppedAt_) break;
+                if (options_.stage) {
+                    const auto settled = options_.stage->confirmation(tick_);
+                    if (!settled.first || !settled.second) break;
+                }
                 stageStopping_ = false;
                 emit(EventType::StageStopped);
             }
@@ -276,7 +361,9 @@ private:
     void stop(Result result) {
         stageStopping_ = state_ == State::Positioning && (!zConfirmed_ || !xyConfirmed_);
         if (stageStopping_ && options_.stage) options_.stage->stop();
-        stoppedAt_ = tick_ + 1; // Fake stage stop acknowledgement.
+        // The installed XY controller finishes an active move. Z stops
+        // independently. A stop acknowledgement never proves XY standstill.
+        stoppedAt_ = needsXY_ && !xyConfirmed_ ? std::max(tick_ + 1, xyAt_) : tick_ + 1;
         state_ = State::Stopping;
         summary_.result = result;
         markerWritten_ = false;
@@ -348,7 +435,7 @@ private:
 
 Summary simulate(Job& job, const Options& options, Trace trace) {
     if (!options.blockFrames || !options.poolBlocks || !options.fifoFrames ||
-        !options.blocksPerTick || !options.galvoTicks || !options.maximumTicks ||
+        !options.firstAttempt || !options.blocksPerTick || !options.galvoTicks || !options.maximumTicks ||
         options.maximumTicks > std::numeric_limits<std::uint64_t>::max() / 2 ||
         options.zTicks > options.maximumTicks || options.xyTicks > options.maximumTicks ||
         options.galvoTicks > options.maximumTicks ||

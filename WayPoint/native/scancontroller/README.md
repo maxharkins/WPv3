@@ -1,6 +1,97 @@
-# WayPoint scan controller simulator
+# WayPoint scan controller
 
-This C++17 executable runs on the Mac with a fake sample clock, stage and DAQ FIFO. Each clock tick emits one synchronized X, Y and Pockels frame. The executable has no hardware, ScanImage or MATLAB dependencies.
+The C++17 executables build on Windows and Unix. The scan command service currently runs **simulation only**. A Windows NI output library and an independent hardware-stage service are also implemented, but they are not yet connected to the scan sequencer. The standalone hardware scan described in [PLAN.md](PLAN.md) is not complete.
+
+## Windows implementation and persistent control
+
+From the WayPoint directory, using CMake on PATH or the CMake bundled with Visual Studio Build Tools:
+
+```powershell
+cmake -S native/scancontroller -B build/scancontroller -G "Visual Studio 17 2022" -A x64
+cmake --build build/scancontroller --config Release --parallel 4
+ctest --test-dir build/scancontroller -C Release --output-on-failure
+```
+
+Start these in separate terminals:
+
+```powershell
+./build/scancontroller/Release/StageController.exe
+./build/scancontroller/Release/ScanController.exe --serve 48322 --stage-port 48321
+```
+
+In MATLAB, with WayPoint on the path:
+
+```matlab
+app = wpStartController(48322,48321);
+```
+
+This connects to existing processes and requires no ScanImage session. Slice saves a finalized geometry job under `output/controller-jobs`. Start, Pause, Resume and Cancel use callback-based TCP. Closing WayPoint closes the supervisor socket: a healthy active layer finishes, and the controller stays alive paused. Reopen WayPoint using `wpStartController` and explicitly Resume. Reconnect alone never moves a stage. Saved jobs are retained for the lifetime of a persistent run.
+
+`WPScanControllerClient` can also control an existing file directly:
+
+```matlab
+client = WPScanControllerClient(48322);
+% Once client.Connected is true:
+client.startJob(fullfile(pwd,'native','scancontroller','representative.wpjob'));
+% client.pause(); client.resume(); client.cancel();
+```
+
+The service keeps one supervising connection and up to seven observers. It uses version 1, bounded newline-delimited JSON on loopback. Every command includes the current session and a monotonically increasing sequence number; pause/resume/cancel also identify the run. Exact duplicate commands return a cached receipt. Reused IDs with different content, sequence gaps, stale sessions and stale runs are rejected. Polling snapshots keeps connections live; five seconds without a complete request closes a connection. Snapshots contain progress and the latest 64 numbered warnings, so consumers can detect an older warning gap. Up to 256 command receipts are retained; older sequence numbers are rejected rather than replayed.
+
+Stage commands independently match session, coordinate reference, connection run, layer, attempt, move and requested axes. Position snapshots do not release exposure. XY finishes its active move on pause; only Z receives stop. Scan authority is released explicitly after the blank tail and standstill. A dropped scan connection during unresolved stage motion leaves jogs inhibited rather than claiming the stage stopped.
+
+The persistent service prepares waveforms on a separate producer thread into a fixed pool (64 blocks of 4,096 frames, approximately 8 MiB). A generation change discards unpublished data from an interrupted attempt. The output/state thread performs no path file reads during playback. Windows locks the validated job against writes and replacement until the job ends. The deterministic standalone simulator remains available for fault injection. This is not yet a physical DAQ writer, nor a demonstration of a 4 GB cache under hardware load.
+
+## Representative saved job
+
+`export_saved_plan.py` reads whitelisted numeric geometry directly from MATLAB v7.3/HDF5. It never deserializes graphics, ScanImage objects or prepared waveform copies. It uses MATLAB's installed HDF5 DLL and Python's standard library:
+
+```powershell
+python native/scancontroller/export_saved_plan.py native/scancontroller/representative_plan_20261222_215251.mat native/scancontroller/representative.wpjob
+./build/scancontroller/Release/wp_scan_sim.exe native/scancontroller/representative.wpjob --validate-only
+```
+
+The source and generated geometry remain local and ignored by Git. [representative.report.json](representative.report.json) records their identities, tile/Z order, settings and numeric calibrations captured in the source. The actual job has **6 tiles, 160 layers and 132,410 edges**, sampled at 100 kHz with 1 µm spacing. An offline run completed all 160 layers and 20,855,175 fake samples with no warnings or retries, using an 8,390,144-byte pool and at most eight committed frames. The export preserves geometry and categorical masks. It explicitly uses synthetic output units and zero beam lead; it is not a commissioned hardware job.
+
+## Hardware modules and remaining integration
+
+`daq.cpp` maintains separate accepted-write counts, requires matching attempt permission for exposure, checks minimum-power guards against a physical clock witness, and latches partial writes, task errors and lost clock references. `daq_writer.cpp` owns those calls on a dedicated thread with bounded command, block-reference and notice queues. It maintains short minimum-power holds, revokes late releases, reports controlled shortages, and stops the clock after verified minimum output. Its tests use an injected clock/backend.
+
+`nidaq.cpp` implements direct NI-DAQmx task ownership: identity checks, beam/master and XY/slave tasks, receiver-before-master startup, no regeneration, preallocated channel conversion buffers, a real edge-count witness, and best-effort emergency minimum on uncertain output. The physical clock route, lag, minimum and crash behavior must be explicitly commissioned before `arm` can reserve tasks. Build the optional module with:
+
+```powershell
+cmake -S native/scancontroller -B build/scancontroller -DWP_ENABLE_NIDAQMX=ON
+cmake --build build/scancontroller --config Release --parallel 4
+./build/scancontroller/Release/ScanController.exe --daq-driver-check
+```
+
+The binding check loads installed function addresses only. It was run successfully on this PC; no task or output channel was created.
+
+`hardware_stage.py` owns independent XY/Z adapters. Micro-Manager runs in an isolated Python process; Scientifica uses the existing checked PowerShell worker. The owner keeps both connections across authority changes, verifies correlated arrival, allows active XY to finish, stops Z independently and inhibits manual movement after unresolved scan ownership loss. Position telemetry retains separate conservative measurement times. It validates both target envelopes before dispatch. Test without devices using:
+
+```powershell
+python native/scancontroller/hardware_stage.py --simulate --port 48323
+```
+
+Physical startup requires explicit `--xy-config` and `--z-config` paths, with the previous workers/ScanImage having released their ports. It creates a fresh controller-coordinate reference; the current scan client intentionally rejects its hardware/device-simulation mode. Tests exercise the adapter and owner with simulated devices, not the real COM ports.
+
+**Remaining:** connect the job sequencer to these modules, finish a calibrated immutable machine/job manifest and hardware-mode UI, and run the laser-disabled timing/fault tests. The physical clock route/witness, actual output lag, galvo slew/settling, minimum power and crash response are not established by software tests.
+
+While the original ScanImage/WayPoint session is still open, capture its numeric calibration and coordinate transforms with:
+
+```matlab
+wpCaptureControllerMachine(hWP)
+```
+
+The operator ran this successfully. `machine-session.local.json` records the numeric settings without acquiring output channels or commanding motion. `calibration_inputs.py` validates their interpretation into a separate local JSON report. The captured Z transform is **controller µm = 14510.88 − sample Z µm**, with 100 raw steps/µm. Both galvo scales are 0.011028936646922238 V per local µm; the captured beam command is 0 V minimum and 1.15 V at the job's 100% setting. The requested 1.5 µs lead quantizes to zero samples at 100 kHz. These are captured electrical commands, not optical measurements.
+
+The capture's XY stage was **disconnected**: empty session/reference, invalid position, and default zero offset. That offset must not be promoted into a hardware job. The interpreter records this as a blocker, alongside all false physical commissioning flags. The capture is evidence, not an executable hardware profile.
+
+CTest covers inputs, waveform equivalence, storage stalls, XY finish-on-pause, bounded preparation, JSON framing, ownership/replay, stale stage results, UI loss/reconnect, DAQ writer/ledger faults, independent stage adapters and coordinate interpretation. The MATLAB client integration test can be run separately:
+
+```powershell
+python native/scancontroller/matlab_client_test.py build/scancontroller/Release
+```
 
 ## Build and run
 
@@ -23,7 +114,7 @@ Run these in separate terminals after building.
 /tmp/waypoint-scan-sim/ScanController WayPoint/native/scancontroller/fixtures/two_layers.wpjob --trace
 ```
 
-The stage server listens on loopback port 48321. The scan process claims motion ownership on a persistent connection. It sends XYZ on initial positioning or a tile change and Z only within a tile. Move IDs correlate the simulated confirmations. An independent client can send `POSITION\n` to read the stage directly or `JOG x y z\n` when no scan client owns it. Closing the scan connection releases ownership. These are simulation commands in device units.
+The stage server listens on loopback port 48321. The scan process claims motion ownership on a persistent connection. It sends XYZ on initial positioning or a tile change and Z only within a tile. Versioned JSON correlates the simulated confirmations. Legacy display clients can send `POSITION\n` or `JOG x y z\n` when no scan client owns it and standstill is established. These are simulation commands in device units.
 
 The fake clock advances stage motion through request/reply messages. The standalone `wp_scan_sim` command remains available for in-process tests.
 
@@ -38,7 +129,7 @@ app = wpStartSimulated('/tmp/waypoint-scan-sim');
 
 Import and select an object, then click **Slice**. WayPoint saves the finished path and beam mask to a temporary simulation job. **Start** launches `ScanController` with that job. **Pause** waits for the fake blank tail before stopping the simulated clock. **Resume** restores the full XYZ target and restarts the interrupted layer. **Cancel** ends the job, including while paused. The app polls XYZ on its own TCP connection to `StageController`, so position feedback remains available when no scan is running. Small jobs can complete quickly. Pass a slower fake clock rate as the third argument to `wpStartSimulated` to exercise the buttons.
 
-In this mode, a Java child-process pipe carries scan commands and status, and a separate loopback TCP connection carries stage positions. It requires no ScanImage session. Native Windows and hardware adapters are separate from this demonstration.
+This older demonstration uses a Java child-process pipe and does not support reconnecting after UI loss. Use `wpStartController` above for persistent TCP supervision on Windows or Unix. Both modes simulate hardware.
 
 With a fresh stage process running on the stated port, the MATLAB integration test is:
 
@@ -67,7 +158,7 @@ END_JOB
 
 The reader validates the completed file in one pass and writes a temporary disk index with byte offsets, endpoints, lengths and sample counts. The simulator can seek to any indexed layer, including on retry. The reader holds one edge at a time. The waveform generator keeps the global sample grid and beam lead across block boundaries. The file must remain unchanged while open. Parsing the full file and writing the index have startup costs proportional to the input.
 
-The repository’s [legacy text exporter](../../models/Stacks.m) supplies tile headers, stage positions, Z levels and XYZ rows with a travel flag. It may default that flag or omit Z. [Current scan preparation](../../scanning/wpPrepareScanPlan.m) supplies tile-relative paths, one explicit beam mask per edge, objective and scan settings. The simulator intentionally requires unambiguous masks and coordinates. A representative saved job from the microscope PC is still needed before selecting or implementing the production file adapter.
+The repository’s [legacy text exporter](../../models/Stacks.m) supplies tile headers, stage positions, Z levels and XYZ rows with a travel flag. It may default that flag or omit Z. [Current scan preparation](../../scanning/wpPrepareScanPlan.m) supplies tile-relative paths, one explicit beam mask per edge, objective and scan settings. The new HDF5 export above uses those explicit fields from the representative saved job.
 
 ## Machine input and evidence
 
@@ -76,11 +167,11 @@ The built-in profile uses a synthetic coordinate frame. `--machine fixtures/synt
 | Item | Available evidence | Still needed from microscope PC |
 | --- | --- | --- |
 | ScanImage profile | The supplied `MP2000_2023_RapidZ.m` maps motor axes as `[1 2 3]` with scales `[1 1 -1]`. ScanImage's X and Y motor resources are simulated, and its Z resource is `waypointz.Scientifica`. It agrees with the DAQ output assignments below. | `MaxHarkins.usr`, `MaxHarkins.cfg` and resolved runtime calibration. |
-| X/Y galvo channels | Historical profile lists `Dev1/AO0` and `Dev1/AO1`, with feedback on `Dev2/AI10` and `Dev2/AI11`. Prior [playback notes](../../scanning/MASKED_PLAYBACK.md) mention a PCI-6110. | Actual board models, serial identities, assignments, galvo limits and usable feedback. |
-| Pockels channel and clock | Historical profile lists `Dev2/AO1` and Dev2 as the auxiliary clock board. Prior playback used `/Dev2/ao/SampleClock` as the Dev1 AO clock. | Active channel, clock terminal and physical route. |
+| X/Y galvo channels | The active MDF lists `Dev1/AO0` and `Dev1/AO1`, with feedback on `Dev2/AI10` and `Dev2/AI11`. The operator's live ScanImage X-galvo DAQ object identifies Dev1 as a non-simulated PCI-6110, serial `019298CD`. | Confirm physical assignments, galvo limits and usable feedback. |
+| Pockels channel and clock | The active MDF lists `Dev2/AO1` and Dev2 as the auxiliary clock board. The operator's live ScanImage beam DAQ object identifies Dev2 as a non-simulated PCIe-6321, serial `0181B658`. Prior playback used `/Dev2/ao/SampleClock` as the Dev1 AO clock. | Confirm active channel, clock terminal and physical route. |
 | Beam calibration | Historical profile lists 0–1.15 V, no beam feedback channel and an empty modulation LUT. `wpScanImageIO.m` takes beam lead and calibration from the live ScanImage objects. | Resolved minimum and exposure voltages or LUT, limits, lead and blanking guard. |
-| XY stage | [VirtualStage contract](../../movement/VirtualStage-contract.md) defines controller µm as user position plus the captured zero offset. | Device and adapter identity, readback semantics, travel limits and current coordinate reference. |
-| Z stage | [Z worker notes](../../movement/zfast/README.md) specify commissioned COM8 and ScanImage's mapped sample frame. The RapidZ MDF leaves the Scientifica Z section empty. The COM7 and COM4 entries belong to PMT controllers. | The file referenced by `WAYPOINT_Z_CONFIG`, controller identity, raw steps per µm, offset, limits and settling policy. |
+| XY stage | Local worker configuration specifies Prior XYStage on COM5, verified limits and controller-reported feedback, with no interruptible stop. User accepts finishing an active XY move. [VirtualStage contract](../../movement/VirtualStage-contract.md) defines controller µm as user position plus the captured zero offset. | Current session reference/offset and adapter integration behind the new owner. |
+| Z stage | Supplied JSON specifies COM8, version 3.68, raw limits −890262 to 1619014, idle LIMITS byte CF and zero configured settling. Existing adapter converts 100 raw steps per µm; MDF applies a separate −1 Z sign. | Sample-to-controller session transform, independent ownership and measured settling. |
 | Galvo calibration | `wpScanImageIO.m` takes the objective transform plus scanner LUTs and voltage limits from runtime objects. The historical MDF lists 0.5 V per optical degree for both mirrors. | Resolved mapping from tile-local µm to command voltages, allowable travel and slew, and measured settling. |
 
 ## What the simulator tests
@@ -91,4 +182,4 @@ The built-in profile uses a synthetic coordinate frame. `--machine fixtures/synt
 - Simulated stalls interrupt an exposed layer, play a blank guard and restart from the beginning. Three automatic retries are permitted before pausing. Initial waits stay blank. A pause or cancel during recovery takes precedence over the retry.
 - Profile and job rejection for missing fields, truncated files, ambiguous masks, coordinate frames and out-of-range commands.
 
-The simulator advances deterministically without wall-clock waits. The ramp uses a configurable fake travel time, and the fake stage reports a configured arrival delay. The program models input unavailability through explicit stall intervals. Real storage throughput, thread scheduling, board transfers, optical blanking, galvo settling and failure behavior require later commissioning. The pause test checks the last clocked blank and resume layer. Reconnection and stage ownership across processes are outside this executable.
+The standalone simulator advances deterministically; the persistent service paces its fake clock and uses a real preparation thread. The ramp and stage delays remain synthetic. Explicit stall intervals exercise recovery in the deterministic simulator. Real storage throughput at the proposed multi-gigabyte budget, board transfers, optical blanking, galvo settling and failure behavior require commissioning.

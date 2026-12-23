@@ -9,8 +9,33 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace waypoint {
+struct Job::FileLease {
+#ifdef _WIN32
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    explicit FileLease(const std::filesystem::path& path) {
+        // Keep writers and replacement/deletion out until the run is closed.
+        handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot lock finalized job for reading");
+    }
+    ~FileLease() { CloseHandle(handle); }
+#else
+    explicit FileLease(const std::filesystem::path&) {}
+#endif
+};
+Job::~Job() = default;
+void Job::close() {
+    std::lock_guard<std::mutex> lock(indexMutex_);
+    file_.close();
+    index_.reset();
+    lease_.reset();
+}
 namespace {
 
 constexpr std::uint32_t maximumTimingSamples = 1'000'000;
@@ -168,7 +193,8 @@ bool Job::readLine(std::string& row) {
 }
 
 Job::Job(const std::filesystem::path& path, Machine machine)
-    : file_(path, std::ios::binary), index_(std::tmpfile(), &std::fclose), machine_(std::move(machine)) {
+    : lease_(std::make_unique<FileLease>(path)), file_(path, std::ios::binary),
+      index_(std::tmpfile(), &std::fclose), machine_(std::move(machine)) {
     require(file_.is_open(), "Cannot open job file");
     require(index_ != nullptr, "Cannot create temporary layer index");
     try {
@@ -239,6 +265,8 @@ Job::Job(const std::filesystem::path& path, Machine machine)
 }
 
 Layer Job::layer(std::uint64_t ordinal) {
+    std::lock_guard<std::mutex> lock(indexMutex_);
+    require(index_ != nullptr, "Job is closed");
     require(ordinal < layers_, "Layer ordinal outside job");
     seekIndex(index_.get(), ordinal);
     Layer result;

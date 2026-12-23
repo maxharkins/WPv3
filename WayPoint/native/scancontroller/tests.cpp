@@ -8,6 +8,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 
@@ -293,6 +294,53 @@ void storageChecks(const fs::path& temporary) {
           event(initialWait, EventType::Released, 0).tick >= 50, "Waiting for initial data consumed a retry");
 }
 
+void supervisionChecks(const fs::path& fixtures) {
+    Job job(fixtures / "two_layers.wpjob", Machine::simulated());
+    Options options;
+    options.xyTicks = 100;
+    options.stopTick = 1;
+    const auto stopped = run(job, options);
+    check(event(stopped, EventType::StageStopped, 0).tick >= 100,
+          "Pause claimed XY standstill before its active move finished");
+    for (const auto& e : stopped.events)
+        check(e.type != EventType::Released && !e.frame.exposure,
+              "Pause during movement allowed exposure");
+
+    options = Options{};
+    bool released = false;
+    options.control = [&](std::uint64_t) { return released ? Control::FinishLayer : Control::Continue; };
+    Run disconnected;
+    disconnected.summary = simulate(job, options, [&](const Event& e) {
+        disconnected.events.push_back(e);
+        if (e.type == EventType::Released) released = true;
+    });
+    check(disconnected.summary.result == Result::Paused && disconnected.summary.completedLayers == 1 &&
+          disconnected.summary.resumeLayer == 1, "UI loss did not finish exactly the active layer");
+    for (const auto& e : disconnected.events)
+        check(e.type != EventType::MoveZ, "UI loss dispatched the next layer's Z move");
+
+    options = Options{};
+    options.threadedPreparation = true;
+    options.firstAttempt = 7;
+    options.blockFrames = 3;
+    options.poolBlocks = 2;
+    // Pace the fake clock to let the real producer be scheduled independently.
+    options.control = [](std::uint64_t) {
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        return Control::Continue;
+    };
+    const auto threaded = run(job, options);
+    check(threaded.summary.result == Result::Completed && threaded.summary.warnings == 0 &&
+          threaded.summary.maxReadyBlocks <= 2, "Threaded bounded preparation failed");
+    event(threaded, EventType::Released, 0, 7);
+    check(threaded.summary.poolBytes < 1024, "Threaded preparation exceeded its fixed pool");
+#ifdef _WIN32
+    // Windows denies replacement/writes for the lifetime of the validated job.
+    std::ofstream overwrite(fixtures / "two_layers.wpjob", std::ios::app);
+    check(!overwrite, "Validated job was writable during playback");
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -304,6 +352,7 @@ int main(int argc, char** argv) {
         waveformChecks(fixtures);
         transitionChecks(fixtures);
         storageChecks(temporary.path);
+        supervisionChecks(fixtures);
         std::cout << "Inputs, sample grid, Z transitions, large job, and starvation checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -4,6 +4,14 @@
 
 WayPoint should run arbitrary microscope scans with ScanImage closed. MATLAB plans the job and stays responsive while a separate process controls stage motion, both galvos and the Pockels cell.
 
+## Implementation status (2026-12-22)
+
+Windows builds, persistent simulated scan/stage processes, versioned bounded control messages, correlated stage confirmations, reconnect/pause/resume behavior, a bounded preparation thread, MATLAB TCP client/UI, and graphics-free representative-plan geometry export are implemented. The representative 160-layer job completes in offline simulation. See [README.md](README.md) for commands and validation.
+
+The dedicated DAQ writer/ledger and direct NI-DAQmx adapter are implemented and compile against this PC's installed headers. The combined standalone stage owner and isolated XY/Z adapters are implemented and tested with simulated devices. The installed NI bindings load successfully without creating tasks. These modules are not yet connected to the scan sequencer: the runnable scan service still simulates output.
+
+Remaining work includes that integration, a calibrated immutable machine/job manifest, hardware-mode UI and physical fault/timing tests. The operator captured the live numeric session with `wpCaptureControllerMachine(hWP)`. It resolves Z to controller µm = 14510.88 − sample Z µm, but XY was disconnected and supplies no valid coordinate reference. Physical blanking, clock alignment, slew/settling and crash behavior are still unverified. See the README for the precise module status and input blockers.
+
 ## In scope
 
 - Finish planning and save the complete job before Start Scan. Preserve WayPoint’s existing paths, beam masks, XYZ targets and order. Send start, pause, resume and cancel commands asynchronously.
@@ -44,7 +52,7 @@ WayPoint should run arbitrary microscope scans with ScanImage closed. MATLAB pla
 
 **Example.** The operator pauses after layer 37 and moves the stage with a joystick. WayPoint shows the new measured position. Resume requests the saved physical target for layer 38. The stage controller must reconfirm the coordinate reference and fresh XYZ arrival before exposure. If the reference is lost, block automatic movement until the reference is restored.
 
-**Pause and cancel.** On a manual pause, revoke any future layer release and request a controlled stop. Report “pausing” until blank output and stage standstill are established. Release scan motion authority for manual jogs only then. Store the next layer if completion was verified, otherwise mark the current layer interrupted. Cancel follows the stop path and clears the resume point.
+**Pause and cancel.** On a manual pause, revoke any future layer release and request a controlled stop. An XY move already in progress may finish; do not dispatch another move. Report “pausing” until blank output and stage standstill are established. Release scan motion authority for manual jogs only then. Store the next layer if completion was verified, otherwise mark the current layer interrupted. Cancel follows the stop path and clears the resume point.
 
 **Distinguish a stop request from a completed stop.** Keep the maximum committed playback time bounded throughout exposure. Characterize the delay from stop request to minimum output under load. A queued blank cannot guarantee immediate extinction. If output state is unknown, report a fault and do not authorize a move or retry.
 
@@ -52,7 +60,7 @@ WayPoint should run arbitrary microscope scans with ScanImage closed. MATLAB pla
 
 1. **Accept Pause.** WayPoint receives an acknowledgement and displays “Pausing.” The scan controller revokes the current attempt’s permission to submit further exposure and rejects any late release events. The DAQ writer stops appending scan samples and accounts for samples already committed.
 
-2. **Reach a verified idle point.** While output tasks remain healthy, follow the committed samples with minimum-power samples. Use the validated clock position to confirm that the blank tail played. If a stage move is already active, request a stop and verify standstill. The stage controller keeps both hardware connections and continues publishing position.
+2. **Reach a verified idle point.** While output tasks remain healthy, follow the committed samples with minimum-power samples. Use the validated clock position to confirm that the blank tail played. If an XY move is active, let it finish and verify standstill; request a stop for an active Z move and verify standstill. Do not start another move. If the move or standstill cannot be verified, remain blank and report a fault rather than releasing manual control. The stage controller keeps both hardware connections and continues publishing position.
 
 3. **Record the resume point.** If the whole layer played, store the next layer. If only part played, mark the current layer interrupted. Publish “Paused” and allow stage jogs after blanking and standstill are established. Cancel takes precedence and clears the resume point.
 
@@ -62,7 +70,7 @@ WayPoint should run arbitrary microscope scans with ScanImage closed. MATLAB pla
 
 **On loss of WayPoint, finish only the active layer.** Once the controller detects a disconnect, it must admit no new exposure or retry. If a layer is playing and playback remains healthy, finish it, verify the blank tail and record its completion. If the last layer finishes, mark the job complete.
 
-**Between layers, stay blank.** If a move is already underway, bring it to a verified standstill. If the active attempt cannot finish because of a shortage, mark the layer incomplete and suppress automatic retries while disconnected. A hardware fault still takes priority.
+**Between layers, stay blank.** If an XY move is underway, allow it to finish and verify standstill; stop an active Z move and verify standstill. Do not dispatch another move. If standstill cannot be verified, report a fault and do not release manual control. If the active attempt cannot finish because of a shortage, mark the layer incomplete and suppress automatic retries while disconnected. A hardware fault still takes priority.
 
 **On reconnect, show the controller’s state.** Display the job, last completed layer, resume target and any warnings. Reconnection alone triggers no motion. Resume restores and confirms the full XYZ target before exposure. A completed layer advances to the next layer. An interrupted layer starts over.
 

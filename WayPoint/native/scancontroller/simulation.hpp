@@ -39,9 +39,13 @@ struct Options {
     std::uint64_t stopTick = std::numeric_limits<std::uint64_t>::max();
     bool cancel = false;
     std::uint64_t firstLayer = 0;
+    unsigned firstAttempt = 1;
+    bool threadedPreparation = false;
     std::function<Control(std::uint64_t)> control;
     struct Stage {
         virtual ~Stage() = default;
+        virtual void release() {}
+        virtual void setAttempt(std::uint64_t, unsigned) {}
         virtual void move(bool xy, const std::array<double, 3>& target,
                           std::uint64_t tick, std::uint64_t xyTicks, std::uint64_t zTicks) = 0;
         virtual std::pair<bool, bool> confirmation(std::uint64_t tick) = 0;
